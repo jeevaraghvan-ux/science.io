@@ -10994,6 +10994,40 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap {
   box-shadow: 0 6px 18px rgba(255, 255, 255, 0.45);
 }
 
+.mac-change-music-btn {
+  width: 100%;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+}
+
+.mac-change-music-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.38);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.mac-change-music-btn:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.mac-change-music-btn svg {
+  flex-shrink: 0;
+}
+
 /* Fast Travel Section ("access controls while going to a certain place") */
 .mac-fast-travel {
   display: flex;

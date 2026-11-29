@@ -10475,6 +10475,7 @@ class ScienceIoApp {
       if (file) {
         setupCustomMusicPlayer(file);
       }
+      e.target.value = "";
     });
 
     const executeCommand = (cmdText) => {
@@ -11447,6 +11448,8 @@ class ScienceIoApp {
     const macNextBtn = document.getElementById("mac-btn-next");
     const macMuteBtn = document.getElementById("mac-btn-mute");
     const macMuteGlyph = document.getElementById("mac-mute-glyph");
+    const macChangeMusicBtn = document.getElementById("mac-btn-change-music");
+    const customAudioFileInput = document.getElementById("terminal-custom-audio-file");
     const macTravelPills = document.querySelectorAll(".mac-travel-pill");
 
     // Apple Hardware & System Telemetry Elements
@@ -11554,6 +11557,11 @@ class ScienceIoApp {
       };
     };
 
+    const isCustomMusicTrack = () => {
+      const current = window.bgMusic?.currentTrack || bgMusic?.currentTrack;
+      return !!current && ["custom", "custom_upload", "remote_sync"].includes(current.source);
+    };
+
     const formatMacTime = (seconds) => {
       if (isNaN(seconds) || seconds < 0) return "0:00";
       const mins = Math.floor(seconds / 60);
@@ -11568,6 +11576,9 @@ class ScienceIoApp {
 
       if (macTrackTitle) macTrackTitle.textContent = track.title;
       if (macTrackSub) macTrackSub.textContent = track.subtitle;
+      if (macChangeMusicBtn) {
+        macChangeMusicBtn.classList.toggle("hidden", !isCustomMusicTrack());
+      }
 
       if (macPlaypauseGlyph) {
         macPlaypauseGlyph.innerHTML = isPlaying ? UI_SVG.pause : UI_SVG.play;
@@ -12181,6 +12192,19 @@ class ScienceIoApp {
         syncMacDeckUI();
         triggerSilentModeHUD(bgAudio.muted);
       }
+    });
+
+    // Mac Change Custom Music Button (opens the same secure audio picker as the terminal secret command)
+    macChangeMusicBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      try {
+        if (typeof sounds.playTapticClick === "function") {
+          sounds.playTapticClick();
+        } else {
+          sounds.playClick();
+        }
+      } catch (_) {}
+      customAudioFileInput?.click();
     });
 
     // Scrubber Slider
