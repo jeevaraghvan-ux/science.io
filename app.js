@@ -2134,6 +2134,16 @@ function formatBulletText(str) {
   return html;
 }
 
+function escapeHtml(str) {
+  return String(str ?? "").replace(/[&<>"']/g, (tag) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[tag] || tag));
+}
+
 function insertTextAtCursor(inputEl, text) {
   if (!inputEl) return;
   inputEl.focus();
@@ -7924,6 +7934,36 @@ class ScienceIoApp {
     `;
   }
 
+  getCardAccent(topic) {
+    const category = String(topic?.category || topic?.filter || "custom").toLowerCase();
+    const accents = {
+      life: "#60a5fa",
+      biology: "#38bdf8",
+      physical: "#93c5fd",
+      earth: "#818cf8",
+      method: "#a5b4fc",
+      custom: "#7dd3fc"
+    };
+    return accents[category] || "#60a5fa";
+  }
+
+  getCardAnnotation(topic) {
+    const clean = (value) => String(value || "")
+      .replace(/[•\u2022]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const candidates = [
+      topic?.properties?.[0]?.trick,
+      topic?.properties?.[0]?.example,
+      topic?.coreFormula,
+      topic?.description,
+      topic?.properties?.[0]?.explanation
+    ];
+    const text = clean(candidates.find((candidate) => clean(candidate)));
+    if (!text) return "class note";
+    return text.length > 46 ? `${text.slice(0, 43).trim()}…` : text;
+  }
+
   setupCarouselTrack() {
     const track = document.getElementById("carousel-track");
     const dotsContainer = document.getElementById("carousel-dots");
@@ -7982,14 +8022,23 @@ class ScienceIoApp {
 
       const glowClass = `glow-${topic.color || "cyan"}`;
       const unitNum = String(idx + 1).padStart(2, "0");
+      const annotation = this.getCardAnnotation(topic);
+      const accent = this.getCardAccent(topic);
+      card.dataset.category = topic.category || "custom";
+      card.style.setProperty("--card-accent", accent);
 
       card.innerHTML = `
+        <div class="card-blueprint-grid" aria-hidden="true"></div>
         <div class="card-glow-layer ${glowClass}"></div>
-        
+        <div class="card-category-spine" aria-hidden="true"></div>
+        <div class="card-edge-highlight" aria-hidden="true"></div>
+
         <div class="card-header-meta">
           <span class="card-cat-pill">Unit ${unitNum}</span>
           <h3 class="card-topic-title">${formatBulletText(topic.title)}</h3>
         </div>
+
+        <div class="card-notebook-note"><span>${escapeHtml(annotation)}</span></div>
       `;
 
       card.addEventListener("click", (e) => {
@@ -8023,6 +8072,14 @@ class ScienceIoApp {
 
     this.attachCardButtonListeners();
     this.updateCarouselPositions();
+
+    if (!this._carouselResizeBound) {
+      this._carouselResizeBound = true;
+      window.addEventListener("resize", () => {
+        clearTimeout(this._carouselResizeTimer);
+        this._carouselResizeTimer = setTimeout(() => this.updateCarouselPositions(), 120);
+      });
+    }
   }
 
   setupCarouselDrag() {
@@ -8085,16 +8142,31 @@ class ScienceIoApp {
   updateCarouselPositions() {
     const cards = document.querySelectorAll(".deck-card");
     const dots = document.querySelectorAll(".dot-indicator");
+    const stage = document.querySelector(".carousel-stage-viewport");
+    const track = document.getElementById("carousel-track");
     const n = cards.length;
     if (n === 0) return;
 
     const filtered = this.getFilteredNotes();
     const maxVisibleSide = n >= 7 ? 3 : (n >= 5 ? 2 : (n >= 3 ? 1 : 0));
+    const stageWidth = stage?.clientWidth || window.innerWidth;
+    const spacing = Math.min(265, Math.max(118, stageWidth * 0.20));
+    const arcScale = Math.min(1, Math.max(0.45, stageWidth / 1200));
+    const mobileScale = window.innerWidth <= 480 ? 0.84 : window.innerWidth <= 768 ? 0.9 : 1;
+    const mobileFade = window.innerWidth <= 480 ? 0.58 : window.innerWidth <= 768 ? 0.72 : 1;
+    const reduceMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false;
 
-    cards.forEach((card) => {
+    const profiles = [
+      { x: 0, y: 0, z: 48, rotate: 0, scale: 1, opacity: 1, filter: "none" },
+      { x: 1, y: 7, z: 0, rotate: 11, scale: 0.92, opacity: 0.78, filter: "blur(0.25px) saturate(0.92) brightness(0.96)" },
+      { x: 1.88, y: 16, z: -55, rotate: 22, scale: 0.82, opacity: 0.54, filter: "blur(0.5px) saturate(0.84) brightness(0.88)" },
+      { x: 2.62, y: 28, z: -135, rotate: 34, scale: 0.70, opacity: 0.34, filter: "blur(0.75px) saturate(0.72) brightness(0.72)" }
+    ];
+
+    cards.forEach((card, idx) => {
       card.style.setProperty("--tilt-x", "0deg");
       card.style.setProperty("--tilt-y", "0deg");
-      const idx = parseInt(card.dataset.index, 10);
+      const cardIndex = parseInt(card.dataset.index, 10);
       card.classList.remove(
         "pos-center",
         "pos-left-1",
@@ -8112,7 +8184,7 @@ class ScienceIoApp {
       card.style.opacity = "";
       card.style.zIndex = "";
 
-      let offset = idx - this.carouselIndex;
+      let offset = cardIndex - this.carouselIndex;
       // Seamless circular wrapping for infinite coverflow
       while (offset > n / 2) offset -= n;
       while (offset < -n / 2) offset += n;
@@ -8128,6 +8200,34 @@ class ScienceIoApp {
       } else {
         card.querySelector(".card-buttons-stack")?.remove();
       }
+
+      const depth = offset === 0 ? 0 : Math.min(absOffset, profiles.length - 1);
+      const profile = profiles[depth];
+      const side = offset === 0 ? 0 : Math.sign(offset);
+      const seedText = String(card.dataset.id || idx);
+      let seed = 0;
+      for (let i = 0; i < seedText.length; i++) {
+        seed = (seed * 31 + seedText.charCodeAt(i)) >>> 0;
+      }
+      const jitterX = (((seed % 17) / 16) - 0.5) * 5;
+      const jitterY = (((seed % 13) / 12) - 0.5) * 4;
+      const jitterRotate = (((seed % 11) / 10) - 0.5) * 2.2;
+      const jitterScale = depth === 0 ? 0 : (((seed % 7) / 6) - 0.5) * 0.014;
+
+      const deckX = (side * profile.x * spacing) + jitterX;
+      const deckY = (profile.y * arcScale) + jitterY;
+      const rotateMag = profile.rotate + jitterRotate;
+      const deckRotate = -side * rotateMag;
+      const deckScale = profile.scale * (depth === 0 ? 1 : mobileScale) + jitterScale;
+      const deckOpacity = depth === 0 ? 1 : profile.opacity * mobileFade;
+
+      card.style.setProperty("--deck-x", `${deckX.toFixed(2)}px`);
+      card.style.setProperty("--deck-y", `${deckY.toFixed(2)}px`);
+      card.style.setProperty("--deck-z", `${profile.z}px`);
+      card.style.setProperty("--deck-rotate", `${deckRotate.toFixed(2)}deg`);
+      card.style.setProperty("--deck-scale", deckScale.toFixed(4));
+      card.style.setProperty("--deck-opacity", deckOpacity.toFixed(3));
+      card.style.setProperty("--deck-filter", profile.filter);
 
       if (offset === 0) {
         card.classList.add("pos-center");
@@ -8151,6 +8251,15 @@ class ScienceIoApp {
     dots.forEach((dot, idx) => {
       dot.classList.toggle("active", idx === this.carouselIndex);
     });
+
+    if (track) {
+      track.style.setProperty("--deck-floor-scale", reduceMotion ? "1" : "1.07");
+      if (!reduceMotion) {
+        requestAnimationFrame(() => {
+          track.style.setProperty("--deck-floor-scale", "1");
+        });
+      }
+    }
 
     this.setupHolographic3DCardTilt();
   }

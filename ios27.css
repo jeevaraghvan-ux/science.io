@@ -2039,7 +2039,7 @@ body.theme-quantum-void .chat-memo-jump-btn {
   border-top: 2px solid var(--glass-specular-top) !important;
   border-left: 1.5px solid var(--glass-specular-side) !important;
   box-shadow: 0 16px 45px rgba(0, 0, 0, 0.6) !important;
-  transition: transform 0.4s var(--spring-liquid), box-shadow 0.4s ease, border-color 0.4s ease !important;
+  transition: transform 0.4s var(--spring-liquid), opacity 0.45s ease, filter 0.45s ease, box-shadow 0.4s ease, border-color 0.4s ease !important;
 }
 
 .deck-card.pos-center {

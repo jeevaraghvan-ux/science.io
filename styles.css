@@ -1605,12 +1605,30 @@ html, body {
   transform-style: preserve-3d;
 }
 
+.carousel-track::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  width: min(300px, 62%);
+  height: 42px;
+  transform: translateX(-50%) scale(var(--deck-floor-scale, 1));
+  transform-origin: center;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.62) 0%, rgba(2, 8, 20, 0.34) 46%, transparent 74%);
+  filter: blur(7px);
+  opacity: 0.9;
+  pointer-events: none;
+  z-index: 0;
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease;
+}
+
 /* INDIVIDUAL CAROUSEL CARD // COMPACT 7-CARD CURVED ARC */
 .deck-card {
   position: absolute !important;
   width: 232px;
   height: 332px;
-  border-radius: 18px;
+  --deck-card-radius: 18px 22px 18px 24px;
+  border-radius: var(--deck-card-radius);
   background: rgba(12, 18, 36, 0.92);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -1630,9 +1648,11 @@ html, body {
   cursor: pointer;
   /* ASMR Silky Physics Transition (GPU Compositor Optimized) */
   transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1),
-              opacity 0.45s ease;
+              opacity 0.45s ease,
+              filter 0.45s ease;
   overflow: hidden;
   contain: layout;
+  will-change: transform, opacity, filter;
 }
 
 .deck-card::before {
@@ -1686,22 +1706,106 @@ html, body {
   background: radial-gradient(ellipse at 50% 65%, rgba(99, 102, 241, 0.4) 0%, rgba(67, 56, 202, 0.2) 45%, transparent 75%);
 }
 
-/* 3D Positions in Carousel // 7-Card Curved Arc */
+.card-blueprint-grid {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--deck-card-radius, 18px);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.85;
+  background-image:
+    linear-gradient(rgba(96, 165, 250, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(96, 165, 250, 0.055) 1px, transparent 1px),
+    linear-gradient(rgba(96, 165, 250, 0.032) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(96, 165, 250, 0.032) 1px, transparent 1px);
+  background-size: 28px 28px, 28px 28px, 7px 7px, 7px 7px;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 88%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 88%);
+}
+
+.card-glow-layer {
+  z-index: 0;
+}
+
+.card-category-spine {
+  position: absolute;
+  left: 7px;
+  top: 16px;
+  bottom: 16px;
+  width: 4px;
+  border-radius: 999px;
+  background: var(--card-accent, #60a5fa);
+  box-shadow: 0 0 10px var(--card-accent, #60a5fa);
+  opacity: 0.85;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.card-edge-highlight {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--deck-card-radius, 18px);
+  pointer-events: none;
+  z-index: 1;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.22),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.4),
+    inset 12px 0 22px -18px rgba(255, 255, 255, 0.14),
+    inset -12px 0 22px -18px rgba(0, 0, 0, 0.42);
+}
+
+.card-notebook-note {
+  position: relative;
+  z-index: 2;
+  margin: auto 0 6px 4px;
+  max-width: 88%;
+  transform: rotate(-1.2deg);
+  font-family: "Caveat", cursive;
+  font-size: 1.08rem;
+  line-height: 1.05;
+  color: rgba(147, 197, 253, 0.82);
+  text-align: left;
+}
+
+.card-notebook-note span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 3D Positions in Carousel // JS-driven curved deck arc */
+.deck-card.pos-center,
+.deck-card.pos-left-1,
+.deck-card.pos-left-2,
+.deck-card.pos-left-3,
+.deck-card.pos-right-1,
+.deck-card.pos-right-2,
+.deck-card.pos-right-3 {
+  transform: translate3d(var(--deck-x, 0px), var(--deck-y, 0px), var(--deck-z, 0px))
+    rotateX(var(--tilt-x, 0deg))
+    rotateY(calc(var(--deck-rotate, 0deg) + var(--tilt-y, 0deg)))
+    scale(var(--deck-scale, 1));
+  opacity: var(--deck-opacity, 1);
+  filter: var(--deck-filter, none);
+  will-change: transform, opacity, filter;
+}
+
 .deck-card.pos-center {
-  transform: translate3d(0, 0, 48px) scale(1) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
   z-index: 40;
-  opacity: 1;
-  filter: none;
   background: #0f2647 !important;
   border-color: #2563eb !important;
   box-shadow: 0 22px 54px rgba(2, 8, 20, 0.72) !important;
-  will-change: transform, opacity;
-  transition: transform 0.25s ease-out, box-shadow 0.25s ease, border-color 0.25s ease;
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease, filter 0.45s ease, box-shadow 0.4s ease, border-color 0.3s ease;
 }
 
 .deck-card.pos-center:hover {
-  transform: translate3d(0, -4px, 56px) scale(1.015) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transform: translate3d(var(--deck-x, 0px), calc(var(--deck-y, 0px) - 4px), calc(var(--deck-z, 48px) + 8px))
+    rotateX(var(--tilt-x, 0deg))
+    rotateY(calc(var(--deck-rotate, 0deg) + var(--tilt-y, 0deg)))
+    scale(calc(var(--deck-scale, 1) * 1.015));
   border-color: #60a5fa !important;
+  opacity: 1;
 }
 
 /* Dynamic Holographic Laser Sheen & Edge Refraction */
@@ -1713,97 +1817,49 @@ html, body {
   opacity: 0;
 }
 
-.deck-card.pos-left-1 {
-  transform: translate3d(-258px, 0, 0px) rotateY(11deg) scale(0.92);
-  z-index: 30;
-  opacity: 0.78;
-  filter: none !important;
-  cursor: pointer;
-  background: #0a1b34 !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  border: 1px solid rgba(59, 130, 246, 0.24) !important;
-  will-change: transform, opacity;
-}
-
-.deck-card.pos-left-1:hover {
-  opacity: 0.94;
-  transform: translate3d(-258px, -3px, 8px) rotateY(8deg) scale(0.94);
-}
-
-.deck-card.pos-left-2 {
-  transform: translate3d(-486px, 0, -55px) rotateY(22deg) scale(0.82);
-  z-index: 20;
-  opacity: 0.54;
-  filter: none !important;
-  cursor: pointer;
-  background: #0a1b34 !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  border: 1px solid rgba(59, 130, 246, 0.16) !important;
-  will-change: transform, opacity;
-}
-
-.deck-card.pos-left-3 {
-  transform: translate3d(-668px, 0, -135px) rotateY(34deg) scale(0.7);
-  z-index: 10;
-  opacity: 0.34;
-  filter: none !important;
-  cursor: pointer;
-  background: #08152b !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  border: 1px solid rgba(59, 130, 246, 0.12) !important;
-  will-change: transform, opacity;
-}
-
+.deck-card.pos-left-1,
 .deck-card.pos-right-1 {
-  transform: translate3d(258px, 0, 0px) rotateY(-11deg) scale(0.92);
   z-index: 30;
-  opacity: 0.78;
-  filter: none !important;
   cursor: pointer;
   background: #0a1b34 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border: 1px solid rgba(59, 130, 246, 0.24) !important;
-  will-change: transform, opacity;
 }
 
+.deck-card.pos-left-1:hover,
 .deck-card.pos-right-1:hover {
-  opacity: 0.94;
-  transform: translate3d(258px, -3px, 8px) rotateY(-8deg) scale(0.94);
+  opacity: calc(var(--deck-opacity, 0.78) + 0.16);
+  transform: translate3d(var(--deck-x, 0px), calc(var(--deck-y, 0px) - 3px), calc(var(--deck-z, 0px) + 8px))
+    rotateX(var(--tilt-x, 0deg))
+    rotateY(calc(var(--deck-rotate, 0deg) + var(--tilt-y, 0deg)))
+    scale(calc(var(--deck-scale, 0.92) * 1.02));
 }
 
+.deck-card.pos-left-2,
 .deck-card.pos-right-2 {
-  transform: translate3d(486px, 0, -55px) rotateY(-22deg) scale(0.82);
   z-index: 20;
-  opacity: 0.54;
-  filter: none !important;
   cursor: pointer;
   background: #0a1b34 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border: 1px solid rgba(59, 130, 246, 0.16) !important;
-  will-change: transform, opacity;
 }
 
+.deck-card.pos-left-3,
 .deck-card.pos-right-3 {
-  transform: translate3d(668px, 0, -135px) rotateY(-34deg) scale(0.7);
   z-index: 10;
-  opacity: 0.34;
-  filter: none !important;
   cursor: pointer;
   background: #08152b !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border: 1px solid rgba(59, 130, 246, 0.12) !important;
-  will-change: transform, opacity;
 }
 
 .deck-card.pos-hidden {
   transform: translate3d(0, 0, -320px) scale(0.45);
   opacity: 0;
+  filter: none !important;
   pointer-events: none !important;
   z-index: 0;
   visibility: hidden !important;
@@ -1831,14 +1887,6 @@ html, body {
     height: 318px;
     padding: 18px 14px 14px;
   }
-  .deck-card.pos-left-1 {
-    transform: translate3d(-180px, 0, -25px) rotateY(15deg) scale(0.84);
-    opacity: 0.45;
-  }
-  .deck-card.pos-right-1 {
-    transform: translate3d(180px, 0, -25px) rotateY(-15deg) scale(0.84);
-    opacity: 0.45;
-  }
   .deck-card.pos-left-2, .deck-card.pos-right-2 {
     display: none;
   }
@@ -1856,14 +1904,6 @@ html, body {
     width: 205px;
     height: 306px;
     padding: 16px 14px 14px;
-  }
-  .deck-card.pos-left-1 {
-    transform: translate3d(-145px, 0, -40px) rotateY(16deg) scale(0.8);
-    opacity: 0.35;
-  }
-  .deck-card.pos-right-1 {
-    transform: translate3d(145px, 0, -40px) rotateY(-16deg) scale(0.8);
-    opacity: 0.35;
   }
 }
 
@@ -1937,7 +1977,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  margin-top: auto;
+  margin-top: 0;
 }
 
 .deck-card:not(.pos-center) .card-buttons-stack {
@@ -13255,11 +13295,17 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: 0 22px 54px rgba(2, 8, 20, 0.72) !important;
-  transform: translate3d(0, 0, 48px) scale(1) !important;
+  transform: translate3d(var(--deck-x, 0px), var(--deck-y, 0px), var(--deck-z, 48px))
+    rotateX(var(--tilt-x, 0deg))
+    rotateY(calc(var(--deck-rotate, 0deg) + var(--tilt-y, 0deg)))
+    scale(var(--deck-scale, 1)) !important;
 }
 
 .deck-card.pos-center:hover {
-  transform: translate3d(0, -4px, 56px) scale(1.015) !important;
+  transform: translate3d(var(--deck-x, 0px), calc(var(--deck-y, 0px) - 4px), calc(var(--deck-z, 48px) + 8px))
+    rotateX(var(--tilt-x, 0deg))
+    rotateY(calc(var(--deck-rotate, 0deg) + var(--tilt-y, 0deg)))
+    scale(calc(var(--deck-scale, 1) * 1.015)) !important;
 }
 
 .deck-card.pos-center::after,
