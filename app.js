@@ -7937,19 +7937,20 @@ class ScienceIoApp {
   getCardAccent(topic) {
     const category = String(topic?.category || topic?.filter || "custom").toLowerCase();
     const accents = {
-      life: "#60a5fa",
-      biology: "#38bdf8",
-      physical: "#93c5fd",
-      earth: "#818cf8",
-      method: "#a5b4fc",
-      custom: "#7dd3fc"
+      life: "#7cb387",
+      biology: "#7cb387",
+      physical: "#d98d6e",
+      earth: "#d4a957",
+      method: "#9ca3db",
+      custom: "#79a5c9"
     };
-    return accents[category] || "#60a5fa";
+    return accents[category] || "#79a5c9";
   }
 
   getCardAnnotation(topic) {
     const clean = (value) => String(value || "")
       .replace(/[•\u2022]/g, " ")
+      .replace(/\u2014/g, "-")
       .replace(/\s+/g, " ")
       .trim();
     const candidates = [
@@ -9736,7 +9737,7 @@ class ScienceIoApp {
       if (val.includes("fossil")) {
         sounds.playSuccess();
         this.confetti.burst(window.innerWidth / 2, window.innerHeight / 2, 60);
-        if (fb) fb.textContent = "Correct — fossil.";
+        if (fb) fb.textContent = "Correct: fossil.";
       } else {
         sounds.playClick();
         if (fb) fb.textContent = "Not quite, try again.";

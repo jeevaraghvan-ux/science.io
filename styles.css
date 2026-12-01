@@ -72,14 +72,14 @@
 html, body {
   width: 100%;
   min-height: 100%;
-  background-color: #061121;
+  background-color: #28384a;
   background-image:
-    radial-gradient(circle at 50% 18%, rgba(37, 99, 235, 0.14) 0%, transparent 60%),
-    linear-gradient(rgba(59, 130, 246, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(59, 130, 246, 0.04) 1px, transparent 1px);
+    radial-gradient(circle at 50% 18%, rgba(121, 165, 201, 0.14) 0%, transparent 60%),
+    linear-gradient(rgba(244, 239, 230, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(244, 239, 230, 0.04) 1px, transparent 1px);
   background-size: 100% 100%, 44px 44px, 44px 44px;
   background-position: center top, -1px -1px, -1px -1px;
-  color: #e8f1fc;
+  color: #f4efe6;
   font-family: var(--font-sans);
   overflow-x: hidden;
   position: relative;
@@ -844,7 +844,7 @@ html, body {
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 18%, #0d2240 0%, #071324 58%, #040b16 100%);
+  background: radial-gradient(circle at 50% 18%, #364b63 0%, #2c3d51 58%, #243345 100%);
 }
 
 .fluid-blob {
@@ -1688,22 +1688,22 @@ html, body {
   background: radial-gradient(ellipse at 50% 65%, rgba(124, 58, 237, 0.4) 0%, rgba(67, 56, 202, 0.2) 45%, transparent 75%);
 }
 .glow-emerald {
-  background: radial-gradient(ellipse at 50% 65%, rgba(37, 99, 235, 0.4) 0%, rgba(30, 58, 138, 0.2) 45%, transparent 75%);
+  background: radial-gradient(ellipse at 50% 65%, rgba(124, 179, 135, 0.28) 0%, rgba(124, 179, 135, 0.1) 45%, transparent 75%);
 }
 .glow-ruby {
-  background: radial-gradient(ellipse at 50% 65%, rgba(147, 51, 234, 0.4) 0%, rgba(76, 29, 149, 0.2) 45%, transparent 75%);
+  background: radial-gradient(ellipse at 50% 65%, rgba(217, 141, 110, 0.28) 0%, rgba(217, 141, 110, 0.1) 45%, transparent 75%);
 }
 .glow-blue {
-  background: radial-gradient(ellipse at 50% 65%, rgba(59, 130, 246, 0.4) 0%, rgba(29, 78, 216, 0.2) 45%, transparent 75%);
+  background: radial-gradient(ellipse at 50% 65%, rgba(121, 165, 201, 0.28) 0%, rgba(121, 165, 201, 0.1) 45%, transparent 75%);
 }
 .glow-purple {
-  background: radial-gradient(ellipse at 50% 65%, rgba(139, 92, 246, 0.4) 0%, rgba(109, 40, 217, 0.2) 45%, transparent 75%);
+  background: radial-gradient(ellipse at 50% 65%, rgba(156, 163, 219, 0.28) 0%, rgba(156, 163, 219, 0.1) 45%, transparent 75%);
 }
 .glow-cyan {
-  background: radial-gradient(ellipse at 50% 65%, rgba(96, 165, 250, 0.4) 0%, rgba(37, 99, 235, 0.2) 45%, transparent 75%);
+  background: radial-gradient(ellipse at 50% 65%, rgba(212, 169, 87, 0.26) 0%, rgba(212, 169, 87, 0.08) 45%, transparent 75%);
 }
 .glow-indigo {
-  background: radial-gradient(ellipse at 50% 65%, rgba(99, 102, 241, 0.4) 0%, rgba(67, 56, 202, 0.2) 45%, transparent 75%);
+  background: radial-gradient(ellipse at 50% 65%, rgba(156, 163, 219, 0.28) 0%, rgba(156, 163, 219, 0.1) 45%, transparent 75%);
 }
 
 .card-blueprint-grid {
@@ -1714,10 +1714,10 @@ html, body {
   z-index: 0;
   opacity: 0.85;
   background-image:
-    linear-gradient(rgba(96, 165, 250, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(96, 165, 250, 0.055) 1px, transparent 1px),
-    linear-gradient(rgba(96, 165, 250, 0.032) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(96, 165, 250, 0.032) 1px, transparent 1px);
+    linear-gradient(rgba(244, 239, 230, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(244, 239, 230, 0.05) 1px, transparent 1px),
+    linear-gradient(rgba(244, 239, 230, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(244, 239, 230, 0.025) 1px, transparent 1px);
   background-size: 28px 28px, 28px 28px, 7px 7px, 7px 7px;
   -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 88%);
   mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 88%);
@@ -1734,9 +1734,9 @@ html, body {
   bottom: 16px;
   width: 4px;
   border-radius: 999px;
-  background: var(--card-accent, #60a5fa);
-  box-shadow: 0 0 10px var(--card-accent, #60a5fa);
-  opacity: 0.85;
+  background: var(--card-accent, #79a5c9);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.25);
+  opacity: 0.92;
   pointer-events: none;
   z-index: 1;
 }
@@ -1748,10 +1748,10 @@ html, body {
   pointer-events: none;
   z-index: 1;
   box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.22),
-    inset -1px -1px 0 rgba(0, 0, 0, 0.4),
-    inset 12px 0 22px -18px rgba(255, 255, 255, 0.14),
-    inset -12px 0 22px -18px rgba(0, 0, 0, 0.42);
+    inset 1px 1px 0 rgba(244, 239, 230, 0.22),
+    inset -1px -1px 0 rgba(16, 24, 34, 0.36),
+    inset 12px 0 22px -18px rgba(244, 239, 230, 0.14),
+    inset -12px 0 22px -18px rgba(16, 24, 34, 0.35);
 }
 
 .card-notebook-note {
@@ -1763,7 +1763,8 @@ html, body {
   font-family: "Caveat", cursive;
   font-size: 1.08rem;
   line-height: 1.05;
-  color: rgba(147, 197, 253, 0.82);
+  color: var(--card-accent, #e4c38c);
+  opacity: 0.92;
   text-align: left;
 }
 
@@ -1793,9 +1794,9 @@ html, body {
 
 .deck-card.pos-center {
   z-index: 40;
-  background: #0f2647 !important;
-  border-color: #2563eb !important;
-  box-shadow: 0 22px 54px rgba(2, 8, 20, 0.72) !important;
+  background: #364b62 !important;
+  border-color: var(--card-accent, #79a5c9) !important;
+  box-shadow: 0 20px 46px rgba(16, 24, 36, 0.45) !important;
   transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease, filter 0.45s ease, box-shadow 0.4s ease, border-color 0.3s ease;
 }
 
@@ -1804,7 +1805,7 @@ html, body {
     rotateX(var(--tilt-x, 0deg))
     rotateY(calc(var(--deck-rotate, 0deg) + var(--tilt-y, 0deg)))
     scale(calc(var(--deck-scale, 1) * 1.015));
-  border-color: #60a5fa !important;
+  border-color: #f4efe6 !important;
   opacity: 1;
 }
 
@@ -1821,10 +1822,10 @@ html, body {
 .deck-card.pos-right-1 {
   z-index: 30;
   cursor: pointer;
-  background: #0a1b34 !important;
+  background: #2f4257 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid rgba(59, 130, 246, 0.24) !important;
+  border: 1px solid rgba(203, 213, 225, 0.22) !important;
 }
 
 .deck-card.pos-left-1:hover,
@@ -1840,20 +1841,20 @@ html, body {
 .deck-card.pos-right-2 {
   z-index: 20;
   cursor: pointer;
-  background: #0a1b34 !important;
+  background: #2b3d51 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid rgba(59, 130, 246, 0.16) !important;
+  border: 1px solid rgba(203, 213, 225, 0.16) !important;
 }
 
 .deck-card.pos-left-3,
 .deck-card.pos-right-3 {
   z-index: 10;
   cursor: pointer;
-  background: #08152b !important;
+  background: #27384b !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid rgba(59, 130, 246, 0.12) !important;
+  border: 1px solid rgba(203, 213, 225, 0.12) !important;
 }
 
 .deck-card.pos-hidden {
@@ -8457,15 +8458,15 @@ html, body {
 /* Base body attribute tracking for active tab */
 body[data-active-tab="home"],
 body:not([data-active-tab]) {
-  background-color: #061121 !important;
+  background-color: #28384a !important;
 }
 
 body[data-active-tab="notes"] {
-  background-color: #061224 !important;
+  background-color: #28384a !important;
 }
 
 body[data-active-tab="calc"] {
-  background-color: #050f1e !important;
+  background-color: #28384a !important;
 }
 
 /* Ambient background wrap transitions to match the active page/tab */
@@ -8480,15 +8481,15 @@ body[data-active-tab="calc"] {
 
 body[data-active-tab="home"] .ambient-fluid-canvas-wrap,
 body:not([data-active-tab]) .ambient-fluid-canvas-wrap {
-  background: radial-gradient(circle at 50% 18%, #0d2240 0%, #071324 58%, #040b16 100%) !important;
+  background: radial-gradient(circle at 50% 18%, #364b63 0%, #2c3d51 58%, #243345 100%) !important;
 }
 
 body[data-active-tab="notes"] .ambient-fluid-canvas-wrap {
-  background: radial-gradient(ellipse at 50% 0%, #0f2546 0%, #071324 55%, #040b16 100%) !important;
+  background: radial-gradient(ellipse at 50% 0%, #374d64 0%, #2d3f53 55%, #243345 100%) !important;
 }
 
 body[data-active-tab="calc"] .ambient-fluid-canvas-wrap {
-  background: radial-gradient(circle at 50% 20%, #0d2240 0%, #061121 58%, #040b16 100%) !important;
+  background: radial-gradient(circle at 50% 20%, #364b63 0%, #2b3c50 58%, #243345 100%) !important;
 }
 
 #hero.hero-section {
@@ -13291,10 +13292,10 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap {
 
 /* Optimize center deck card: compact curved arc state */
 .deck-card.pos-center {
-  background: #0f2647 !important;
+  background: #364b62 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  box-shadow: 0 22px 54px rgba(2, 8, 20, 0.72) !important;
+  box-shadow: 0 20px 46px rgba(16, 24, 36, 0.45) !important;
   transform: translate3d(var(--deck-x, 0px), var(--deck-y, 0px), var(--deck-z, 48px))
     rotateX(var(--tilt-x, 0deg))
     rotateY(calc(var(--deck-rotate, 0deg) + var(--tilt-y, 0deg)))
@@ -13318,15 +13319,15 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap {
 .glass-modal {
   backdrop-filter: blur(8px) !important;
   -webkit-backdrop-filter: blur(8px) !important;
-  background: rgba(11, 17, 33, 0.94) !important;
-  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8) !important;
+  background: rgba(45, 62, 82, 0.96) !important;
+  box-shadow: 0 22px 52px rgba(16, 24, 36, 0.45) !important;
 }
 
 /* Optimize concept squares in Notes modal for silky-smooth scrolling */
 .property-detail-card {
   transform: none !important;
-  background: rgba(18, 26, 48, 0.85) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+  background: rgba(54, 74, 96, 0.9) !important;
+  box-shadow: 0 8px 24px rgba(16, 24, 36, 0.28) !important;
 }
 
 .property-detail-card:hover {
