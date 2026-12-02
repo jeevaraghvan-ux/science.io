@@ -3094,10 +3094,15 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   box-shadow: 0 10px 26px rgba(16, 24, 36, 0.38) !important;
 }
 
-.pill-toggle-btn.active,
+.pill-toggle-btn.active {
+  background: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+
 .pill-slider-indicator {
   background: #4d789e !important;
-  color: #ffffff !important;
+  border-radius: 9px !important;
   box-shadow: none !important;
 }
 
@@ -3170,13 +3175,6 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   transform: translateY(-50%) scale(1.06) !important;
 }
 
-.deck-card,
-.deck-card.pos-left-1,
-.deck-card.pos-right-1,
-.deck-card.pos-left-2,
-.deck-card.pos-right-2,
-.deck-card.pos-left-3,
-.deck-card.pos-right-3,
 .table-card-glass,
 .liquid-calc-container,
 .calc-solver-panel,
@@ -3192,44 +3190,42 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   box-shadow: 0 20px 44px rgba(16, 24, 36, 0.38) !important;
 }
 
-/* Multi-Hue Editorial Card Surfaces by Category */
-.deck-card[data-category="life"],
-.deck-card[data-category="biology"] {
-  background: linear-gradient(160deg, #354c49 0%, #2d404d 100%) !important;
+/* Clean Matte Slate Gallery Plates */
+.deck-card,
+.deck-card.pos-left-1,
+.deck-card.pos-right-1,
+.deck-card.pos-left-2,
+.deck-card.pos-right-2,
+.deck-card.pos-left-3,
+.deck-card.pos-right-3 {
+  background: #2b3847 !important;
+  border: 1px solid rgba(244, 239, 230, 0.13) !important;
+  box-shadow: 0 18px 40px rgba(14, 20, 30, 0.34) !important;
+  justify-content: space-between !important;
+  padding: 28px 24px 24px !important;
 }
 
-.deck-card[data-category="physical"] {
-  background: linear-gradient(160deg, #4a4048 0%, #323f52 100%) !important;
-}
-
-.deck-card[data-category="earth"] {
-  background: linear-gradient(160deg, #47443b 0%, #314153 100%) !important;
-}
-
-.deck-card[data-category="method"] {
-  background: linear-gradient(160deg, #3c425b 0%, #2f4054 100%) !important;
-}
-
-.deck-card[data-category="custom"] {
-  background: linear-gradient(160deg, #354b5e 0%, #2e3f52 100%) !important;
+.deck-card .card-header-meta {
+  margin: 0 !important;
 }
 
 .deck-card.pos-center {
-  border-color: var(--card-accent, #d4a957) !important;
-  box-shadow: 0 22px 50px rgba(16, 24, 36, 0.46) !important;
+  background: #314050 !important;
+  border: 1px solid rgba(244, 239, 230, 0.24) !important;
+  box-shadow: 0 24px 54px rgba(14, 20, 30, 0.44) !important;
 }
 
 .deck-card:not(.pos-center) .card-cat-pill,
 .deck-card:not(.pos-center) .card-topic-title {
-  color: #d6dde6 !important;
-  -webkit-text-fill-color: #d6dde6 !important;
+  color: rgba(244, 239, 230, 0.72) !important;
+  -webkit-text-fill-color: rgba(244, 239, 230, 0.72) !important;
 }
 
 .deck-card:not(.pos-center) .card-action-btn.btn-card-view,
 .deck-card:not(.pos-center) .card-action-btn.primary-action {
-  background: #3a4f66 !important;
-  border-color: rgba(244, 239, 230, 0.2) !important;
-  color: #e6dfd3 !important;
+  background: rgba(244, 239, 230, 0.08) !important;
+  border: 1px solid rgba(244, 239, 230, 0.14) !important;
+  color: rgba(244, 239, 230, 0.85) !important;
   box-shadow: none !important;
 }
 
@@ -3245,7 +3241,14 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   text-shadow: none !important;
 }
 
-.card-cat-pill,
+.deck-card .card-cat-pill {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  color: rgba(244, 239, 230, 0.62) !important;
+  box-shadow: none !important;
+}
+
 .card-formula-chip,
 .calc-badge-glow,
 .calc-grade-tag,
@@ -3255,6 +3258,21 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   border-color: var(--card-accent, rgba(228, 195, 140, 0.45)) !important;
   color: #f4efe6 !important;
   box-shadow: none !important;
+}
+
+.deck-card.pos-center .card-action-btn.btn-card-view,
+.deck-card.pos-center .card-action-btn.primary-action {
+  background: rgba(244, 239, 230, 0.16) !important;
+  border: 1px solid rgba(244, 239, 230, 0.26) !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+}
+
+.deck-card.pos-center .card-action-btn.btn-card-view:hover,
+.deck-card.pos-center .card-action-btn.primary-action:hover {
+  background: #c9865b !important;
+  border-color: rgba(244, 239, 230, 0.42) !important;
+  box-shadow: 0 8px 20px rgba(14, 20, 30, 0.32) !important;
 }
 
 .card-action-btn.btn-card-view,
@@ -3267,26 +3285,20 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   color: #ffffff !important;
 }
 
-.card-action-btn.btn-card-view:hover,
-.card-action-btn.primary-action:hover {
-  background: #d69469 !important;
-  box-shadow: 0 10px 22px rgba(16, 24, 36, 0.38) !important;
-}
-
 .card-action-btn.btn-card-pdf,
 .card-action-btn.btn-card-quiz,
 .card-action-btn.secondary-action {
-  background: rgba(244, 239, 230, 0.11) !important;
-  border: 1px solid rgba(244, 239, 230, 0.22) !important;
+  background: rgba(244, 239, 230, 0.08) !important;
+  border: 1px solid rgba(244, 239, 230, 0.14) !important;
   box-shadow: none !important;
-  color: #f4efe6 !important;
+  color: rgba(244, 239, 230, 0.88) !important;
 }
 
 .card-action-btn.btn-card-pdf:hover,
 .card-action-btn.btn-card-quiz:hover,
 .card-action-btn.secondary-action:hover {
-  background: rgba(244, 239, 230, 0.2) !important;
-  border-color: rgba(244, 239, 230, 0.42) !important;
+  background: rgba(244, 239, 230, 0.15) !important;
+  border-color: rgba(244, 239, 230, 0.28) !important;
   color: #ffffff !important;
 }
 

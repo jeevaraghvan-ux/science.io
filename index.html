@@ -25,9 +25,9 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=144.0">
-  <link rel="stylesheet" href="ios27.css?v=75.0">
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=145.0">
+  <link rel="stylesheet" href="ios27.css?v=76.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -368,14 +368,15 @@
     </section>
 
     
-    <section id="notes-section" class="notes-section">
+    <section id="notes-section" class="notes-section" data-notes-view="carousel">
       <!-- VIEW TOGGLE: CAROUSEL VS TABLE -->
       <div class="view-toggle-bar">
         <div class="pill-toggle-container">
-          <button class="pill-toggle-btn active" id="view-carousel-btn">CAROUSEL</button>
-          <button class="pill-toggle-btn" id="view-table-btn">TABLE</button>
+          <button class="pill-toggle-btn active" id="view-carousel-btn">Carousel</button>
+          <button class="pill-toggle-btn" id="view-table-btn">Table</button>
           <div class="pill-slider-indicator" id="toggle-slider"></div>
         </div>
+        <p class="notes-interface-hint">Open the notes interface</p>
 
         <!-- SEARCH & FILTER BAR -->
         <div class="filter-controls-row">
@@ -1431,6 +1432,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=150.0"></script>
+  <script src="app.js?v=151.0"></script>
 </body>
 </html>

@@ -7934,6 +7934,21 @@ class ScienceIoApp {
     `;
   }
 
+  formatPlateTitle(title) {
+    const clean = String(title || "").trim();
+    if (!clean) return "";
+    // Convert all-caps topic titles to editorial sentence case while preserving acronyms
+    const words = clean.split(/\s+/);
+    return words.map((word, idx) => {
+      if (/^(DNA|RNA|CO2|O2|H2O|ATP|PH)$/i.test(word)) return word.toUpperCase();
+      const lower = word.toLowerCase();
+      if (idx === 0) {
+        return lower.replace(/^([("'“]*)([a-z])/, (_, p, ch) => p + ch.toUpperCase());
+      }
+      return lower;
+    }).join(" ");
+  }
+
   getCardAccent(topic) {
     const category = String(topic?.category || topic?.filter || "custom").toLowerCase();
     const accents = {
@@ -8023,23 +8038,17 @@ class ScienceIoApp {
 
       const glowClass = `glow-${topic.color || "cyan"}`;
       const unitNum = String(idx + 1).padStart(2, "0");
-      const annotation = this.getCardAnnotation(topic);
       const accent = this.getCardAccent(topic);
+      const plateTitle = this.formatPlateTitle(topic.title);
       card.dataset.category = topic.category || "custom";
       card.style.setProperty("--card-accent", accent);
 
       card.innerHTML = `
-        <div class="card-blueprint-grid" aria-hidden="true"></div>
         <div class="card-glow-layer ${glowClass}"></div>
-        <div class="card-category-spine" aria-hidden="true"></div>
-        <div class="card-edge-highlight" aria-hidden="true"></div>
-
         <div class="card-header-meta">
           <span class="card-cat-pill">Unit ${unitNum}</span>
-          <h3 class="card-topic-title">${formatBulletText(topic.title)}</h3>
+          <h3 class="card-topic-title">${escapeHtml(plateTitle)}</h3>
         </div>
-
-        <div class="card-notebook-note"><span>${escapeHtml(annotation)}</span></div>
       `;
 
       card.addEventListener("click", (e) => {
@@ -8152,20 +8161,24 @@ class ScienceIoApp {
     const maxVisibleSide = n >= 7 ? 3 : (n >= 5 ? 2 : (n >= 3 ? 1 : 0));
     const stageWidth = stage?.clientWidth || window.innerWidth;
     const cardWidth = cards[0]?.offsetWidth || 250;
-    const gap = Math.max(10, Math.min(28, (stageWidth * 0.445 - cardWidth * 2.46) / 3));
-    const step1 = cardWidth * 0.96 + gap;
-    const step2 = step1 + cardWidth * 0.85 + gap;
-    const step3 = step2 + cardWidth * 0.67 + gap * 0.9;
+    const usableHalf = Math.max(460, stageWidth * 0.465);
+    const totalGap = Math.max(24, usableHalf - cardWidth * 2.53);
+    const gap1 = Math.min(54, totalGap * 0.48);
+    const gap2 = Math.min(36, totalGap * 0.32);
+    const gap3 = Math.min(22, totalGap * 0.20);
+    const step1 = cardWidth * 0.95 + gap1;
+    const step2 = step1 + cardWidth * 0.86 + gap2;
+    const step3 = step2 + cardWidth * 0.72 + gap3;
     const arcScale = Math.min(1, Math.max(0.45, stageWidth / 1200));
     const mobileScale = window.innerWidth <= 480 ? 0.86 : window.innerWidth <= 768 ? 0.92 : 1;
     const mobileFade = window.innerWidth <= 480 ? 0.58 : window.innerWidth <= 768 ? 0.72 : 1;
     const reduceMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false;
 
     const profiles = [
-      { xPx: 0, y: 0, z: 26, rotate: 0, scale: 1, opacity: 1, filter: "none" },
-      { xPx: step1, y: 3, z: 0, rotate: 16, scale: 0.96, opacity: 0.82, filter: "blur(0.2px) saturate(0.94) brightness(0.96)" },
-      { xPx: step2, y: 7, z: -28, rotate: 32, scale: 0.92, opacity: 0.62, filter: "blur(0.4px) saturate(0.88) brightness(0.90)" },
-      { xPx: step3, y: 12, z: -64, rotate: 50, scale: 0.87, opacity: 0.40, filter: "blur(0.6px) saturate(0.80) brightness(0.80)" }
+      { xPx: 0, y: 0, z: 24, rotate: 0, scale: 1, opacity: 1, filter: "none" },
+      { xPx: step1, y: 0, z: 0, rotate: 16, scale: 0.94, opacity: 0.72, filter: "none" },
+      { xPx: step2, y: 0, z: -36, rotate: 36, scale: 0.89, opacity: 0.48, filter: "none" },
+      { xPx: step3, y: 0, z: -90, rotate: 62, scale: 0.82, opacity: 0.28, filter: "none" }
     ];
 
     cards.forEach((card, idx) => {
@@ -8214,10 +8227,10 @@ class ScienceIoApp {
       for (let i = 0; i < seedText.length; i++) {
         seed = (seed * 31 + seedText.charCodeAt(i)) >>> 0;
       }
-      const jitterX = (((seed % 17) / 16) - 0.5) * 2.5;
-      const jitterY = (((seed % 13) / 12) - 0.5) * 3;
-      const jitterRotate = (((seed % 11) / 10) - 0.5) * 1.8;
-      const jitterScale = depth === 0 ? 0 : (((seed % 7) / 6) - 0.5) * 0.01;
+      const jitterX = 0;
+      const jitterY = 0;
+      const jitterRotate = 0;
+      const jitterScale = 0;
 
       const deckX = (side * profile.xPx) + jitterX;
       const deckY = (profile.y * arcScale) + jitterY;
@@ -9398,6 +9411,7 @@ class ScienceIoApp {
     const tableView = document.getElementById("table-view");
 
     if (viewCarouselBtn && viewTableBtn) {
+      const notesSection = document.getElementById("notes-section");
       viewCarouselBtn.addEventListener("click", () => {
         sounds.playClick();
         viewCarouselBtn.classList.add("active");
@@ -9405,6 +9419,7 @@ class ScienceIoApp {
         if (slider) slider.style.transform = "translateX(0%)";
         if (carouselView) carouselView.classList.remove("hidden");
         if (tableView) tableView.classList.add("hidden");
+        if (notesSection) notesSection.setAttribute("data-notes-view", "carousel");
         this.activeView = "carousel";
       });
 
@@ -9415,6 +9430,7 @@ class ScienceIoApp {
         if (slider) slider.style.transform = "translateX(100%)";
         if (carouselView) carouselView.classList.add("hidden");
         if (tableView) tableView.classList.remove("hidden");
+        if (notesSection) notesSection.setAttribute("data-notes-view", "table");
         this.activeView = "table";
         this.setupTableView();
       });
