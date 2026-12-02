@@ -8134,16 +8134,22 @@ class ScienceIoApp {
   }
 
   slideNext() {
+    const now = performance.now();
+    if (this._lastSlideAt && now - this._lastSlideAt < 360) return;
     const filtered = this.getFilteredNotes();
     if (filtered.length <= 1) return;
+    this._lastSlideAt = now;
     this.carouselIndex = (this.carouselIndex + 1) % filtered.length;
     sounds.playAsmrSlide();
     this.updateCarouselPositions();
   }
 
   slidePrev() {
+    const now = performance.now();
+    if (this._lastSlideAt && now - this._lastSlideAt < 360) return;
     const filtered = this.getFilteredNotes();
     if (filtered.length <= 1) return;
+    this._lastSlideAt = now;
     this.carouselIndex = (this.carouselIndex - 1 + filtered.length) % filtered.length;
     sounds.playAsmrSlide();
     this.updateCarouselPositions();
@@ -8160,15 +8166,15 @@ class ScienceIoApp {
     const filtered = this.getFilteredNotes();
     const maxVisibleSide = n >= 7 ? 3 : (n >= 5 ? 2 : (n >= 3 ? 1 : 0));
     const stageWidth = stage?.clientWidth || window.innerWidth;
-    const cardWidth = cards[0]?.offsetWidth || 250;
-    const usableHalf = Math.max(460, stageWidth * 0.465);
-    const totalGap = Math.max(24, usableHalf - cardWidth * 2.53);
-    const gap1 = Math.min(54, totalGap * 0.48);
-    const gap2 = Math.min(36, totalGap * 0.32);
-    const gap3 = Math.min(22, totalGap * 0.20);
-    const step1 = cardWidth * 0.95 + gap1;
-    const step2 = step1 + cardWidth * 0.86 + gap2;
-    const step3 = step2 + cardWidth * 0.72 + gap3;
+    const cardWidth = cards[0]?.offsetWidth || 306;
+    const usableHalf = Math.max(500, stageWidth * 0.485);
+    const totalGap = Math.max(24, usableHalf - cardWidth * 2.28);
+    const gap1 = Math.min(62, totalGap * 0.48);
+    const gap2 = Math.min(42, totalGap * 0.32);
+    const gap3 = Math.min(26, totalGap * 0.20);
+    const step1 = cardWidth * 0.92 + gap1;
+    const step2 = step1 + cardWidth * 0.78 + gap2;
+    const step3 = step2 + cardWidth * 0.58 + gap3;
     const arcScale = Math.min(1, Math.max(0.45, stageWidth / 1200));
     const mobileScale = window.innerWidth <= 480 ? 0.86 : window.innerWidth <= 768 ? 0.92 : 1;
     const mobileFade = window.innerWidth <= 480 ? 0.58 : window.innerWidth <= 768 ? 0.72 : 1;
@@ -8176,9 +8182,9 @@ class ScienceIoApp {
 
     const profiles = [
       { xPx: 0, y: 0, z: 24, rotate: 0, scale: 1, opacity: 1, filter: "none" },
-      { xPx: step1, y: 0, z: 0, rotate: 16, scale: 0.94, opacity: 0.72, filter: "none" },
-      { xPx: step2, y: 0, z: -36, rotate: 36, scale: 0.89, opacity: 0.48, filter: "none" },
-      { xPx: step3, y: 0, z: -90, rotate: 62, scale: 0.82, opacity: 0.28, filter: "none" }
+      { xPx: step1, y: 0, z: 0, rotate: 15, scale: 0.94, opacity: 0.72, filter: "none" },
+      { xPx: step2, y: 0, z: -38, rotate: 34, scale: 0.88, opacity: 0.46, filter: "none" },
+      { xPx: step3, y: 0, z: -96, rotate: 64, scale: 0.81, opacity: 0.28, filter: "none" }
     ];
 
     cards.forEach((card, idx) => {
@@ -9467,12 +9473,14 @@ class ScienceIoApp {
         return;
       }
 
-      if (e.key === "ArrowLeft") {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        this.slidePrev();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        this.slideNext();
+        if (e.repeat) return;
+        if (e.key === "ArrowLeft") {
+          this.slidePrev();
+        } else {
+          this.slideNext();
+        }
       }
     });
 
