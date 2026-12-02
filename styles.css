@@ -1344,12 +1344,17 @@ html, body {
 /* NOTES SECTION (SCREENSHOT 2) */
 .notes-section {
   padding: 40px 24px 100px;
-  max-width: 1300px;
+  max-width: 100%;
   margin: 0 auto;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.view-toggle-bar,
+.table-view-active {
+  max-width: 1300px;
 }
 
 /* VIEW TOGGLE BAR: CAROUSEL VS TABLE */
@@ -1549,13 +1554,13 @@ html, body {
 .carousel-bracket-frame {
   position: relative;
   width: 100%;
-  max-width: 1420px;
-  min-height: 380px;
+  max-width: 1760px;
+  min-height: 445px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 56px 14px;
-  perspective: 1450px;
+  padding: 10px 44px 16px;
+  perspective: 1850px;
   perspective-origin: center center;
 }
 
@@ -1584,7 +1589,7 @@ html, body {
 .carousel-stage-viewport {
   position: relative;
   width: 100%;
-  height: 375px;
+  height: clamp(385px, 28vw, 455px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1609,24 +1614,24 @@ html, body {
   content: "";
   position: absolute;
   left: 50%;
-  bottom: 22px;
-  width: min(300px, 62%);
-  height: 42px;
+  bottom: 14px;
+  width: min(360px, 66%);
+  height: 44px;
   transform: translateX(-50%) scale(var(--deck-floor-scale, 1));
   transform-origin: center;
-  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.62) 0%, rgba(2, 8, 20, 0.34) 46%, transparent 74%);
-  filter: blur(7px);
-  opacity: 0.9;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.52) 0%, rgba(16, 24, 36, 0.28) 46%, transparent 74%);
+  filter: blur(8px);
+  opacity: 0.88;
   pointer-events: none;
   z-index: 0;
   transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease;
 }
 
-/* INDIVIDUAL CAROUSEL CARD // COMPACT 7-CARD CURVED ARC */
+/* INDIVIDUAL CAROUSEL CARD // WIDE 7-CARD GALLERY ARC */
 .deck-card {
   position: absolute !important;
-  width: 232px;
-  height: 332px;
+  width: clamp(220px, 16vw, 286px);
+  height: clamp(338px, 24.5vw, 412px);
   --deck-card-radius: 18px 22px 18px 24px;
   border-radius: var(--deck-card-radius);
   background: rgba(12, 18, 36, 0.92);
@@ -1642,7 +1647,7 @@ html, body {
   flex-direction: column;
   align-items: stretch;
   justify-content: space-between;
-  padding: 20px 16px 16px;
+  padding: 24px 20px 20px;
   text-align: left;
   user-select: none;
   cursor: pointer;
@@ -1869,7 +1874,7 @@ html, body {
   -webkit-backdrop-filter: none !important;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1120px) {
   .deck-card.pos-left-3, .deck-card.pos-right-3 {
     display: none;
   }
@@ -1929,12 +1934,12 @@ html, body {
 
 .card-topic-title {
   font-family: var(--font-display);
-  font-size: 1.12rem;
+  font-size: clamp(1.06rem, 1.25vw, 1.26rem);
   font-weight: 700;
   letter-spacing: -0.01em;
   color: #eaf2ff;
   text-transform: none;
-  line-height: 1.25;
+  line-height: 1.24;
   margin-top: 2px;
   text-align: left;
   text-shadow: none;
@@ -1977,24 +1982,24 @@ html, body {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   margin-top: 0;
 }
 
 .deck-card:not(.pos-center) .card-buttons-stack {
   pointer-events: none;
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 .card-action-btn {
   width: 100%;
-  padding: 9px 12px;
+  padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.05);
   color: #ffffff;
   font-family: var(--font-display);
-  font-size: 0.76rem;
+  font-size: 0.8rem;
   font-weight: 700;
   letter-spacing: 0.01em;
   text-transform: none;
