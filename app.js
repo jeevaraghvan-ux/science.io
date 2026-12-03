@@ -6316,6 +6316,7 @@ class ReadingEnhancementSuite {
     if (!container || !popover) return;
 
     container.addEventListener("click", (e) => {
+      if (this.app?.isTestMode) return;
       const vocabSpan = e.target.closest(".vocab-term");
       if (vocabSpan) {
         e.stopPropagation();
@@ -8547,6 +8548,7 @@ class ScienceIoApp {
     }
 
     this._modalRenderedTabs = {};
+    this.toggleTestMode(false);
     this.switchModalTab(defaultTab);
 
     if (modal) modal.classList.remove("hidden");
@@ -8554,6 +8556,7 @@ class ScienceIoApp {
 
   closeNotesViewer() {
     this._modalRenderedTabs = {};
+    this.toggleTestMode(false);
     this.cleanupInteractiveSimulators();
     if (this.readingSuite) {
       this.readingSuite.stopAudio();
@@ -8613,6 +8616,115 @@ class ScienceIoApp {
       this.readingSuite.stopAudio();
       this.readingSuite.hideVocabPopover();
     }
+    if (tabName !== "notes" && this.isTestMode) {
+      this.toggleTestMode(false);
+    }
+  }
+
+  toggleTestMode(forceState) {
+    const next = typeof forceState === "boolean" ? forceState : !this.isTestMode;
+    this.isTestMode = next;
+
+    const pane = document.getElementById("pane-structured-notes");
+    const btn = document.getElementById("btn-test-mode");
+    const revealBtn = document.getElementById("btn-test-reveal-next");
+    const resetBtn = document.getElementById("btn-test-reset");
+    const counter = document.getElementById("test-mode-counter");
+
+    if (pane) pane.classList.toggle("test-mode-active", next);
+    if (btn) btn.classList.toggle("active", next);
+    if (revealBtn) revealBtn.classList.toggle("hidden", !next);
+    if (resetBtn) resetBtn.classList.toggle("hidden", !next);
+    if (counter) counter.classList.toggle("hidden", !next);
+
+    if (next) {
+      this.applyTestModeCloze();
+    } else {
+      document.querySelectorAll("#modal-sections-container .cloze-blank").forEach((el) => {
+        el.classList.remove("cloze-blank", "revealed");
+        el.removeAttribute("tabindex");
+        el.removeAttribute("role");
+        el.removeAttribute("aria-label");
+      });
+    }
+    if (typeof forceState !== "boolean" && window.sounds) {
+      window.sounds.playClick();
+    }
+  }
+
+  applyTestModeCloze() {
+    const container = document.getElementById("modal-sections-container");
+    if (!container) return;
+
+    if (!container._hasClozeClickListener) {
+      container._hasClozeClickListener = true;
+      container.addEventListener("click", (e) => {
+        if (!this.isTestMode) return;
+        const blank = e.target.closest(".cloze-blank");
+        if (!blank) return;
+        e.preventDefault();
+        e.stopPropagation();
+        blank.classList.toggle("revealed");
+        this.updateTestModeCounter();
+        if (window.sounds) window.sounds.playClick();
+      });
+    }
+
+    container.querySelectorAll(".property-detail-card").forEach((card) => {
+      const targets = [];
+      const formula = card.querySelector(".prop-formula-box");
+      if (formula && formula.textContent.trim()) targets.push(formula);
+
+      const inlineTerms = card.querySelectorAll(".prop-explanation .key-term, .prop-explanation .vocab-term, .prop-example-text .key-term, .prop-example-text .vocab-term");
+      inlineTerms.forEach((t) => {
+        if (t.textContent.trim()) targets.push(t);
+      });
+
+      if (inlineTerms.length === 0) {
+        const exp = card.querySelector(".prop-explanation");
+        if (exp && exp.textContent.trim()) targets.push(exp);
+      }
+
+      const trick = card.querySelector(".prop-trick-text");
+      if (trick && trick.textContent.trim()) targets.push(trick);
+
+      targets.forEach((el) => {
+        el.classList.add("cloze-blank");
+        el.classList.remove("revealed");
+        el.setAttribute("tabindex", "0");
+        el.setAttribute("role", "button");
+        el.setAttribute("aria-label", "Click to reveal answer");
+      });
+    });
+
+    this.updateTestModeCounter();
+  }
+
+  revealNextCloze() {
+    if (!this.isTestMode) return;
+    const nextBlank = document.querySelector("#modal-sections-container .cloze-blank:not(.revealed)");
+    if (!nextBlank) return;
+    nextBlank.classList.add("revealed");
+    nextBlank.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    this.updateTestModeCounter();
+    if (window.sounds) window.sounds.playClick();
+  }
+
+  resetTestModeCloze() {
+    if (!this.isTestMode) return;
+    document.querySelectorAll("#modal-sections-container .cloze-blank").forEach((el) => {
+      el.classList.remove("revealed");
+    });
+    this.updateTestModeCounter();
+    if (window.sounds) window.sounds.playClick();
+  }
+
+  updateTestModeCounter() {
+    const counter = document.getElementById("test-mode-counter");
+    if (!counter) return;
+    const all = document.querySelectorAll("#modal-sections-container .cloze-blank");
+    const revealed = document.querySelectorAll("#modal-sections-container .cloze-blank.revealed");
+    counter.textContent = `${revealed.length} / ${all.length}`;
   }
 
   cleanupInteractiveSimulators() {
@@ -9481,6 +9593,15 @@ class ScienceIoApp {
         } else {
           this.slideNext();
         }
+      } else if (e.key === "Enter" && !e.repeat) {
+        if (document.activeElement?.closest("button, a, input, select, textarea")) return;
+        const filtered = this.getFilteredNotes();
+        const topic = filtered[this.carouselIndex];
+        if (topic) {
+          e.preventDefault();
+          sounds.playClick();
+          this.openNotesViewer(topic.id, "notes");
+        }
       }
     });
 
@@ -9742,15 +9863,41 @@ class ScienceIoApp {
       });
     });
 
-    // Escape key closes modals safely
+    document.getElementById("btn-test-mode")?.addEventListener("click", () => {
+      this.toggleTestMode();
+    });
+    document.getElementById("btn-test-reveal-next")?.addEventListener("click", () => {
+      this.revealNextCloze();
+    });
+    document.getElementById("btn-test-reset")?.addEventListener("click", () => {
+      this.resetTestModeCloze();
+    });
+
+    // Escape key closes modals safely & T / Space control Test Mode inside Notes
     window.addEventListener("keydown", (e) => {
+      const notesModal = document.getElementById("notes-viewer-modal");
+      const notesOpen = notesModal && !notesModal.classList.contains("hidden");
+      const tag = document.activeElement?.tagName;
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
+
       if (e.key === "Escape") {
-        const notesModal = document.getElementById("notes-viewer-modal");
-        if (notesModal && !notesModal.classList.contains("hidden")) {
+        if (notesOpen) {
           this.closeNotesViewer();
           return;
         }
         document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((m) => m.classList.add("hidden"));
+        return;
+      }
+
+      if (notesOpen && !typing) {
+        const notesPaneVisible = !document.getElementById("pane-structured-notes")?.classList.contains("hidden");
+        if (notesPaneVisible && (e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          this.toggleTestMode();
+        } else if (notesPaneVisible && this.isTestMode && (e.code === "Space" || e.key === " ") && !e.repeat) {
+          e.preventDefault();
+          this.revealNextCloze();
+        }
       }
     });
 

@@ -3634,6 +3634,82 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   box-shadow: none !important;
 }
 
+/* Red-Sheet Blur-to-Reveal Test Mode & Charcoal Reading Bar */
+.reading-controls-bar {
+  background: #1a1a1e !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+.reading-pill-btn {
+  background: #242429 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: none !important;
+  color: #e4e4e7 !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reading-pill-btn:hover {
+  background: #2f2f36 !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+}
+
+.reading-pill-btn.active {
+  background: #36363e !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+  color: #ffffff !important;
+}
+
+.reading-kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.7rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #d4d4d8;
+}
+
+.test-mode-counter {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.76rem;
+  color: #a1a1aa;
+  padding: 0 8px;
+}
+
+.test-mode-active .cloze-blank {
+  color: transparent !important;
+  text-shadow: 0 0 10px rgba(244, 244, 245, 0.72) !important;
+  background: #27272d !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 6px;
+  padding: 1px 6px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.18s ease, text-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.test-mode-active .cloze-blank:hover:not(.revealed) {
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  background: #2e2e35 !important;
+}
+
+.test-mode-active .prop-formula-box.cloze-blank,
+.test-mode-active .prop-explanation.cloze-blank,
+.test-mode-active .prop-trick-text.cloze-blank {
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+.test-mode-active .cloze-blank.revealed {
+  color: #ffffff !important;
+  text-shadow: none !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+
 @media (max-width: 640px) {
   #hero.hero-section {
     padding: 118px 16px 40px !important;

@@ -26,8 +26,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=146.0">
-  <link rel="stylesheet" href="ios27.css?v=77.0">
+  <link rel="stylesheet" href="styles.css?v=147.0">
+  <link rel="stylesheet" href="ios27.css?v=78.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -966,13 +966,23 @@
         <button class="modal-tab-btn" id="modal-tab-practice"><svg class="ui-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 1L2 9h5l-1 6 8-8H9z"/></svg> Practice Quiz</button>
       </div>
 
-      <!-- READING ENHANCEMENT BAR (Fullscreen) -->
+      <!-- READING ENHANCEMENT BAR (Fullscreen & Test Mode) -->
       <div class="reading-controls-bar" id="reading-controls-bar">
         <div class="reading-toolbar-row">
           <div class="reading-tool-capsule modes-group">
             <button class="reading-pill-btn" id="btn-zen-mode" title="Fullscreen">
               <svg class="ui-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="10 2 14 2 14 6"/><polyline points="6 14 2 14 2 10"/><line x1="14" y1="2" x2="9.5" y2="6.5"/><line x1="2" y1="14" x2="6.5" y2="9.5"/></svg> Fullscreen
             </button>
+            <button class="reading-pill-btn" id="btn-test-mode" title="Blur answers for self-testing (T)">
+              Test mode <kbd class="reading-kbd">T</kbd>
+            </button>
+            <button class="reading-pill-btn hidden" id="btn-test-reveal-next" title="Reveal next blank (Space)">
+              Reveal next
+            </button>
+            <button class="reading-pill-btn hidden" id="btn-test-reset" title="Re-blur all blanks">
+              Reset
+            </button>
+            <span class="test-mode-counter hidden" id="test-mode-counter">0 / 0</span>
           </div>
         </div>
       </div>
@@ -1432,6 +1442,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=152.0"></script>
+  <script src="app.js?v=153.0"></script>
 </body>
 </html>
