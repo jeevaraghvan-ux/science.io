@@ -8733,30 +8733,33 @@ class ScienceIoApp {
   buildUnitFlashcards(topic) {
     const cards = [];
     if (!topic) return cards;
-    const cleanText = (val) => String(val || "").replace(/[•\u2022]/g, " ").replace(/\u2014/g, "-").replace(/\s+/g, " ").trim();
+    const cleanText = (val) => String(val || "").replace(/[•\u2022]/g, " ").replace(/\u2014/g, "-").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    const isFiller = (val) => /^5th\s+grade\s+scien(ce|tific)\s+(concept|principle)\.?$/i.test(cleanText(val));
     const props = Array.isArray(topic.properties) ? topic.properties : [];
 
     if (props.length === 0) {
       const title = cleanText(topic.title) || "Unit Concept";
-      const summary = cleanText(topic.coreFormula) || cleanText(topic.description);
+      const summary = isFiller(topic.coreFormula) ? "" : cleanText(topic.coreFormula);
       const explanation = cleanText(topic.description);
-      if (summary) {
-        cards.push({
-          id: `${topic.id}-concept-0`,
-          kind: "Concept Square",
-          front: title,
-          back: summary,
-          hint: "",
-          image: ""
-        });
-      }
-      if (explanation && explanation !== summary) {
+      cards.push({
+        id: `${topic.id}-concept-0`,
+        kind: "Concept Square",
+        front: title,
+        summary,
+        back: explanation || summary || title,
+        example: "",
+        trick: "",
+        image: ""
+      });
+      if (explanation) {
         cards.push({
           id: `${topic.id}-explain-0`,
           kind: "Explanation",
           front: `${title} (Explanation)`,
+          summary: "",
           back: explanation,
-          hint: "",
+          example: "",
+          trick: "",
           image: ""
         });
       }
@@ -8766,29 +8769,35 @@ class ScienceIoApp {
     props.forEach((prop, idx) => {
       const num = prop.num || idx + 1;
       const name = cleanText(prop.name) || `Concept #${num}`;
-      const formula = cleanText(prop.formula);
+      const rawFormula = cleanText(prop.formula);
+      const formula = isFiller(rawFormula) ? "" : rawFormula;
       const explanation = cleanText(prop.explanation);
-      const trick = cleanText(prop.trick);
+      const rawTrick = cleanText(prop.trick).replace(/^memory\s*trick\s*:\s*/i, "").trim();
+      const trick = isFiller(rawTrick) ? "" : rawTrick;
       const example = cleanText(prop.example);
 
-      // Card 1: Concept Square (Name -> Key Summary / Formula + Trick)
+      // Card 1: Concept Square (full summary, explanation, observation, and trick)
       cards.push({
         id: `${topic.id}-sq-${num}`,
         kind: `Concept Square #${num}`,
         front: name,
-        back: formula || explanation || name,
-        hint: trick ? `Memory Trick: ${trick}` : "",
+        summary: formula,
+        back: explanation || formula || example || name,
+        example,
+        trick,
         image: prop.image || ""
       });
 
-      // Card 2: Explanation (Name (Explanation) -> Full Explanation + Example)
-      if (explanation && explanation !== formula) {
+      // Card 2: Explanation card (dedicated prompt for the full explanation & observation)
+      if (explanation) {
         cards.push({
           id: `${topic.id}-exp-${num}`,
           kind: `Explanation #${num}`,
           front: `${name} (Explanation)`,
+          summary: "",
           back: explanation,
-          hint: example ? `Observation: ${example}` : "",
+          example,
+          trick,
           image: ""
         });
       }
@@ -8879,8 +8888,10 @@ class ScienceIoApp {
                 </div>
                 <div class="fc-face-body">
                   ${card.image ? `<img src="${card.image}" alt="${escapeHtml(card.front)}" class="fc-card-img" loading="lazy" />` : ""}
-                  <p class="fc-back-text">${escapeHtml(card.back)}</p>
-                  ${card.hint ? `<div class="fc-hint-box">${escapeHtml(card.hint)}</div>` : ""}
+                  ${card.summary ? `<div class="fc-summary-pill">${escapeHtml(card.summary)}</div>` : ""}
+                  <p class="fc-back-text">${escapeHtml(card.back).replace(/\n/g, "<br>")}</p>
+                  ${card.example ? `<div class="fc-hint-box"><strong>Observation:</strong> ${escapeHtml(card.example)}</div>` : ""}
+                  ${card.trick ? `<div class="fc-hint-box"><strong>Memory Trick:</strong> ${escapeHtml(card.trick)}</div>` : ""}
                 </div>
                 <div class="fc-face-foot">Press 1 for Study again, 2 for Know it</div>
               </div>
