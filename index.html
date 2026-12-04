@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=147.0">
-  <link rel="stylesheet" href="ios27.css?v=78.0">
+  <link rel="stylesheet" href="ios27.css?v=79.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -960,9 +960,10 @@
         </div>
       </div>
 
-      <!-- INTERACTIVE TABS INSIDE MODAL (NOTES, VISUAL EXPLORER, QUIZ) -->
+      <!-- INTERACTIVE TABS INSIDE MODAL (NOTES, FLASHCARDS, QUIZ) -->
       <div class="modal-internal-tabs">
         <button class="modal-tab-btn active" id="modal-tab-notes">Notes</button>
+        <button class="modal-tab-btn" id="modal-tab-flashcards">Flashcards</button>
         <button class="modal-tab-btn" id="modal-tab-practice"><svg class="ui-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 1L2 9h5l-1 6 8-8H9z"/></svg> Practice Quiz</button>
       </div>
 
@@ -1006,6 +1007,13 @@
         </div>
 
 
+
+        <!-- PANE 2: FLASHCARDS DECK -->
+        <div id="pane-flashcards" class="modal-pane hidden">
+          <div id="modal-flashcards-container" class="fc-deck-shell">
+            <!-- Dynamically populated 2-card-per-square deck -->
+          </div>
+        </div>
 
         <!-- PANE 3: PRACTICE QUIZ -->
         <div id="pane-practice" class="modal-pane hidden">
@@ -1442,6 +1450,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=153.0"></script>
+  <script src="app.js?v=154.0"></script>
 </body>
 </html>
