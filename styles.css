@@ -1561,7 +1561,7 @@ html, body {
   position: relative;
   width: 100%;
   max-width: 100%;
-  min-height: 490px;
+  min-height: 380px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1595,7 +1595,7 @@ html, body {
 .carousel-stage-viewport {
   position: relative;
   width: 100%;
-  height: clamp(410px, 31vw, 500px);
+  height: clamp(310px, 23vw, 385px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1633,11 +1633,11 @@ html, body {
   transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease;
 }
 
-/* INDIVIDUAL CAROUSEL CARD // WIDE 7-CARD GALLERY PLATE */
+/* INDIVIDUAL CAROUSEL CARD // WIDE 7-CARD SQUARE GALLERY PLATE */
 .deck-card {
   position: absolute !important;
-  width: clamp(260px, 18.2vw, 344px);
-  height: clamp(355px, 24.8vw, 446px);
+  width: clamp(250px, 18vw, 325px);
+  height: clamp(255px, 18.4vw, 330px);
   --deck-card-radius: 18px;
   border-radius: var(--deck-card-radius);
   background: #18181b;
@@ -1651,7 +1651,7 @@ html, body {
   flex-direction: column;
   align-items: stretch;
   justify-content: space-between;
-  padding: 32px 26px 26px;
+  padding: 24px 22px 20px;
   text-align: left;
   user-select: none;
   cursor: pointer;
@@ -1877,15 +1877,15 @@ html, body {
 @media (max-width: 768px) {
   .carousel-bracket-frame {
     padding: 8px 34px 12px;
-    min-height: 360px;
+    min-height: 290px;
   }
   .carousel-stage-viewport {
-    height: 345px;
+    height: 270px;
   }
   .deck-card {
-    width: 215px;
-    height: 318px;
-    padding: 18px 14px 14px;
+    width: 230px;
+    height: 235px;
+    padding: 18px 16px 16px;
   }
   .deck-card.pos-left-2, .deck-card.pos-right-2 {
     display: none;
@@ -1895,14 +1895,14 @@ html, body {
 @media (max-width: 480px) {
   .carousel-bracket-frame {
     padding: 6px 26px 10px;
-    min-height: 340px;
+    min-height: 265px;
   }
   .carousel-stage-viewport {
-    height: 325px;
+    height: 250px;
   }
   .deck-card {
-    width: 205px;
-    height: 306px;
+    width: 215px;
+    height: 220px;
     padding: 16px 14px 14px;
   }
 }
@@ -1920,7 +1920,7 @@ html, body {
 
 .card-cat-pill {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.86rem;
+  font-size: 0.8rem;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: rgba(244, 244, 245, 0.56);
@@ -1929,13 +1929,13 @@ html, body {
 
 .card-topic-title {
   font-family: var(--font-serif);
-  font-size: clamp(1.68rem, 2.15vw, 2.28rem);
+  font-size: clamp(1.42rem, 1.8vw, 1.95rem);
   font-weight: 400;
   letter-spacing: -0.015em;
   color: #f4f4f5;
   text-transform: none;
   line-height: 1.08;
-  margin-top: 8px;
+  margin-top: 6px;
   text-align: left;
   text-shadow: none;
 }
@@ -1977,7 +1977,7 @@ html, body {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 8px;
   margin-top: 0;
 }
 
@@ -1988,13 +1988,13 @@ html, body {
 
 .card-action-btn {
   width: 100%;
-  padding: 13px 16px;
-  border-radius: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.06);
   color: #f4f4f5;
   font-family: var(--font-sans);
-  font-size: 0.92rem;
+  font-size: 0.86rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   text-transform: none;
