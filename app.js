@@ -8788,19 +8788,10 @@ class ScienceIoApp {
     if (!prop) return "";
     const parts = [];
     const name = String(prop.name || "").trim();
-    const formula = String(prop.formula || "").trim();
     const explanation = String(prop.explanation || "").trim();
-    const example = String(prop.example || "").trim();
-    const trick = String(prop.trick || "").trim();
 
     if (name) parts.push(name);
-    if (formula) parts.push(formula);
     if (explanation) parts.push(explanation);
-    if (example && example !== "Class example") parts.push(`Example: ${example}`);
-    if (trick) {
-      const cleanTrick = trick.replace(/^Memory\s+(?:Tip|Trick)\s*:\s*/i, "").trim();
-      if (cleanTrick) parts.push(`Memory Trick: ${cleanTrick}`);
-    }
     return parts.join("\n");
   }
 
@@ -8809,12 +8800,8 @@ class ScienceIoApp {
     const blocks = [];
     const title = String(topic.title || "").trim();
     const desc = String(topic.description || "").trim();
-    const coreFormula = String(topic.coreFormula || "").trim();
     if (title) blocks.push(title);
     if (desc) blocks.push(desc);
-    if (coreFormula && coreFormula !== "5th Grade Scientific Principle" && coreFormula !== "NO FORMULA") {
-      blocks.push(coreFormula);
-    }
     if (Array.isArray(topic.properties) && topic.properties.length > 0) {
       topic.properties.forEach((prop) => {
         const sqText = this.formatConceptSquareForCopy(prop);
