@@ -3710,6 +3710,123 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   border-color: rgba(255, 255, 255, 0.28) !important;
 }
 
+/* Copyable Notes Description, Single Concept Square Copy, and Custom Redirect Buttons */
+.modal-desc-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.modal-desc-row .modal-topic-desc {
+  flex: 1 1 260px;
+  margin: 0;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  cursor: text;
+}
+
+.btn-copy-desc {
+  flex-shrink: 0;
+  font-size: 0.72rem !important;
+  padding: 4px 10px !important;
+}
+
+.prop-copy-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #242429;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e4e4e7;
+  font-family: var(--font-sans);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.prop-copy-btn:hover {
+  background: #2f2f36;
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.reading-pill-btn.copied,
+.prop-copy-btn.copied {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(110, 231, 183, 0.55) !important;
+  color: #6ee7b7 !important;
+}
+
+/* Allow dragging/copying description + manually typed square content while keeping UI chrome out of selection */
+.property-detail-card .prop-card-title,
+.property-detail-card .prop-formula-box,
+.property-detail-card .prop-explanation,
+.property-detail-card .prop-example-text,
+.property-detail-card .prop-trick-badge:not(.prop-verified-badge) {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  cursor: text;
+}
+
+.modal-cat-badge,
+.modal-topic-title,
+.property-detail-card .prop-number-tag,
+.property-detail-card .prop-example-title,
+.property-detail-card .prop-verified-badge,
+.property-detail-card .prop-tts-btn,
+.property-detail-card .prop-copy-btn,
+.btn-copy-desc,
+.modal-notes-copyright-footer,
+.modal-copyright-protected-badge {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Custom Redirect Button on Carousel Square Cards & Modal Footer */
+.card-buttons-stack.has-redirect {
+  gap: 5px !important;
+}
+
+.card-buttons-stack.has-redirect .card-action-btn {
+  padding: 6px 12px !important;
+  font-size: 0.78rem !important;
+  border-radius: 8px !important;
+}
+
+.card-action-btn.btn-card-redirect {
+  background: #20242c !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #f4f4f5 !important;
+  box-shadow: none !important;
+}
+
+.card-action-btn.btn-card-redirect:hover {
+  background: #2b313c !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+  color: #ffffff !important;
+}
+
+#modal-redirect-btn {
+  background: #242429 !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  color: #f4f4f5 !important;
+}
+
+#modal-redirect-btn:hover {
+  background: #303038 !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+}
+
 @media (max-width: 640px) {
   #hero.hero-section {
     padding: 118px 16px 40px !important;

@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=82.0">
+  <link rel="stylesheet" href="ios27.css?v=83.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -956,7 +956,13 @@
 
         <div class="modal-title-area" id="modal-title-area">
           <h2 class="modal-topic-title" id="modal-topic-title">Unit Notes</h2>
-          <p class="modal-topic-desc" id="modal-topic-desc">Notes</p>
+          <div class="modal-desc-row">
+            <p class="modal-topic-desc" id="modal-topic-desc">Notes</p>
+            <button type="button" class="reading-pill-btn btn-copy-desc" id="btn-copy-topic-desc" title="Copy description">
+              <svg class="ui-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="9" height="9" rx="1.4"/><path d="M11 5V3.4A1.4 1.4 0 0 0 9.6 2H3.4A1.4 1.4 0 0 0 2 3.4v6.2A1.4 1.4 0 0 0 3.4 11H5"/></svg>
+              <span>Copy description</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -972,6 +978,9 @@
           <div class="reading-tool-capsule modes-group">
             <button class="reading-pill-btn" id="btn-zen-mode" title="Fullscreen">
               <svg class="ui-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="10 2 14 2 14 6"/><polyline points="6 14 2 14 2 10"/><line x1="14" y1="2" x2="9.5" y2="6.5"/><line x1="2" y1="14" x2="6.5" y2="9.5"/></svg> Fullscreen
+            </button>
+            <button class="reading-pill-btn" id="btn-copy-all-notes" title="Copy all unit notes and concept squares to clipboard">
+              <svg class="ui-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="9" height="9" rx="1.4"/><path d="M11 5V3.4A1.4 1.4 0 0 0 9.6 2H3.4A1.4 1.4 0 0 0 2 3.4v6.2A1.4 1.4 0 0 0 3.4 11H5"/></svg> <span id="copy-all-notes-label">Copy all</span>
             </button>
             <button class="reading-pill-btn" id="btn-test-mode" title="Blur answers for self-testing (T)">
               Test mode <kbd class="reading-kbd">T</kbd>
@@ -1019,6 +1028,10 @@
         <button class="btn-modal-action secondary" id="modal-print-btn">
           <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6V1.8h8V6M4 12H2.2a1.2 1.2 0 0 1-1.2-1.2V7.2A1.2 1.2 0 0 1 2.2 6h11.6A1.2 1.2 0 0 1 15 7.2v3.6a1.2 1.2 0 0 1-1.2 1.2H12"/><rect x="4" y="9.5" width="8" height="4.7"/></svg>
           Print
+        </button>
+        <button class="btn-modal-action secondary hidden" id="modal-redirect-btn" type="button">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6.5 3.5H3.2A1.2 1.2 0 0 0 2 4.7v8.1A1.2 1.2 0 0 0 3.2 14h8.1a1.2 1.2 0 0 0 1.2-1.2V9.5"/><path d="M9.5 2H14v4.5"/><line x1="14" y1="2" x2="7.5" y2="8.5"/></svg>
+          <span id="modal-redirect-btn-label">External Link</span>
         </button>
         <span class="modal-copyright-protected-badge" style="font-size: 0.82rem; font-weight: 500; color: rgba(255, 255, 255, 0.7); display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.15);">
           <span style="color: #60a5fa;">©</span> Copyright
@@ -1442,6 +1455,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=156.0"></script>
+  <script src="app.js?v=157.0"></script>
 </body>
 </html>
