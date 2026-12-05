@@ -8556,7 +8556,6 @@ class ScienceIoApp {
 
   closeNotesViewer() {
     this._modalRenderedTabs = {};
-    this._flashcardState = null;
     this.toggleTestMode(false);
     this.cleanupInteractiveSimulators();
     if (this.readingSuite) {
@@ -8589,8 +8588,8 @@ class ScienceIoApp {
   }
 
   switchModalTab(tabName) {
-    if (tabName !== "practice" && tabName !== "flashcards") tabName = "notes";
-    const tabs = ["notes", "flashcards", "practice"];
+    if (tabName !== "practice") tabName = "notes";
+    const tabs = ["notes", "practice"];
     tabs.forEach((tab) => {
       const btn = document.getElementById(`modal-tab-${tab}`);
       const pane = document.getElementById(`pane-${tab === "notes" ? "structured-notes" : tab}`);
@@ -8602,8 +8601,6 @@ class ScienceIoApp {
     if (!this._modalRenderedTabs[tabName] && this.currentModalTopic) {
       if (tabName === "notes") {
         this.renderModalProperties(this.currentModalTopic);
-      } else if (tabName === "flashcards") {
-        this.renderUnitFlashcards(this.currentModalTopic);
       } else if (tabName === "practice") {
         this.renderModalQuiz(this.currentModalTopic);
       }
@@ -8728,305 +8725,6 @@ class ScienceIoApp {
     const all = document.querySelectorAll("#modal-sections-container .cloze-blank");
     const revealed = document.querySelectorAll("#modal-sections-container .cloze-blank.revealed");
     counter.textContent = `${revealed.length} / ${all.length}`;
-  }
-
-  buildUnitFlashcards(topic) {
-    const cards = [];
-    if (!topic) return cards;
-    const cleanText = (val) => String(val || "").replace(/[•\u2022]/g, " ").replace(/\u2014/g, "-").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-    const isFiller = (val) => /^5th\s+grade\s+scien(ce|tific)\s+(concept|principle)\.?$/i.test(cleanText(val));
-    const props = Array.isArray(topic.properties) ? topic.properties : [];
-
-    if (props.length === 0) {
-      const title = cleanText(topic.title) || "Unit Concept";
-      const summary = isFiller(topic.coreFormula) ? "" : cleanText(topic.coreFormula);
-      const explanation = cleanText(topic.description);
-      cards.push({
-        id: `${topic.id}-concept-0`,
-        kind: "Concept Square",
-        front: title,
-        summary,
-        back: explanation || summary || title,
-        example: "",
-        trick: "",
-        image: ""
-      });
-      if (explanation) {
-        cards.push({
-          id: `${topic.id}-explain-0`,
-          kind: "Explanation",
-          front: `${title} (Explanation)`,
-          summary: "",
-          back: explanation,
-          example: "",
-          trick: "",
-          image: ""
-        });
-      }
-      return cards;
-    }
-
-    props.forEach((prop, idx) => {
-      const num = prop.num || idx + 1;
-      const name = cleanText(prop.name) || `Concept #${num}`;
-      const rawFormula = cleanText(prop.formula);
-      const formula = isFiller(rawFormula) ? "" : rawFormula;
-      const explanation = cleanText(prop.explanation);
-      const rawTrick = cleanText(prop.trick).replace(/^memory\s*trick\s*:\s*/i, "").trim();
-      const trick = isFiller(rawTrick) ? "" : rawTrick;
-      const example = cleanText(prop.example);
-
-      // Card 1: Concept Square (full summary, explanation, observation, and trick)
-      cards.push({
-        id: `${topic.id}-sq-${num}`,
-        kind: `Concept Square #${num}`,
-        front: name,
-        summary: formula,
-        back: explanation || formula || example || name,
-        example,
-        trick,
-        image: prop.image || ""
-      });
-
-      // Card 2: Explanation card (dedicated prompt for the full explanation & observation)
-      if (explanation) {
-        cards.push({
-          id: `${topic.id}-exp-${num}`,
-          kind: `Explanation #${num}`,
-          front: `${name} (Explanation)`,
-          summary: "",
-          back: explanation,
-          example,
-          trick,
-          image: ""
-        });
-      }
-    });
-
-    return cards;
-  }
-
-  renderUnitFlashcards(topic) {
-    const container = document.getElementById("modal-flashcards-container");
-    if (!container || !topic) return;
-
-    const allCards = this.buildUnitFlashcards(topic);
-    const storageKey = `scienceio_fc_${topic.id}`;
-    let knownSet = new Set();
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
-      if (Array.isArray(saved)) knownSet = new Set(saved);
-    } catch (_) {}
-
-    const saveKnown = () => {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify([...knownSet]));
-      } catch (_) {}
-    };
-
-    const state = {
-      cards: [...allCards],
-      index: 0,
-      flipped: false,
-      reviewOnly: false
-    };
-    this._flashcardState = state;
-
-    const getVisibleCards = () => {
-      if (!state.reviewOnly) return state.cards;
-      const unlearned = state.cards.filter((c) => !knownSet.has(c.id));
-      return unlearned.length > 0 ? unlearned : state.cards;
-    };
-
-    const render = () => {
-      const deck = getVisibleCards();
-      if (deck.length === 0) {
-        container.innerHTML = `<div class="fc-empty-state">No flashcards available for this unit yet.</div>`;
-        return;
-      }
-      if (state.index >= deck.length) state.index = 0;
-      if (state.index < 0) state.index = deck.length - 1;
-
-      const card = deck[state.index];
-      const isKnown = knownSet.has(card.id);
-      const knownCount = allCards.filter((c) => knownSet.has(c.id)).length;
-      const pct = Math.round(((state.index + 1) / deck.length) * 100);
-
-      container.innerHTML = `
-        <div class="fc-toolbar">
-          <div class="fc-progress-meta">
-            <span class="fc-counter">Card ${state.index + 1} / ${deck.length}</span>
-            <span class="fc-known-pill">Known: ${knownCount} / ${allCards.length}</span>
-          </div>
-          <div class="fc-toolbar-actions">
-            <button type="button" class="fc-tool-btn" id="fc-btn-shuffle" title="Shuffle deck">Shuffle</button>
-            <button type="button" class="fc-tool-btn ${state.reviewOnly ? "active" : ""}" id="fc-btn-filter" title="Study unlearned cards only">${state.reviewOnly ? "Reviewing missed" : "Review missed"}</button>
-            <button type="button" class="fc-tool-btn" id="fc-btn-reset" title="Reset known progress">Reset</button>
-          </div>
-        </div>
-
-        <div class="fc-progress-track"><div class="fc-progress-fill" style="width: ${pct}%;"></div></div>
-
-        <div class="fc-stage">
-          <div class="fc-card ${state.flipped ? "is-flipped" : ""} ${isKnown ? "is-known" : ""}" id="fc-active-card" role="button" tabindex="0" aria-label="Flip flashcard">
-            <div class="fc-card-inner">
-              <div class="fc-face fc-face-front">
-                <div class="fc-face-top">
-                  <span class="fc-kind-tag">${escapeHtml(card.kind)}</span>
-                  ${isKnown ? `<span class="fc-status-badge">Known</span>` : ""}
-                </div>
-                <div class="fc-face-body">
-                  <h3 class="fc-front-title">${escapeHtml(card.front)}</h3>
-                </div>
-                <div class="fc-face-foot">Click or press Space to flip</div>
-              </div>
-
-              <div class="fc-face fc-face-back">
-                <div class="fc-face-top">
-                  <span class="fc-kind-tag">${escapeHtml(card.kind)} Answer</span>
-                  <span class="fc-front-mini">${escapeHtml(card.front)}</span>
-                </div>
-                <div class="fc-face-body">
-                  ${card.image ? `<img src="${card.image}" alt="${escapeHtml(card.front)}" class="fc-card-img" loading="lazy" />` : ""}
-                  ${card.summary ? `<div class="fc-summary-pill">${escapeHtml(card.summary)}</div>` : ""}
-                  <p class="fc-back-text">${escapeHtml(card.back).replace(/\n/g, "<br>")}</p>
-                  ${card.example ? `<div class="fc-hint-box"><strong>Observation:</strong> ${escapeHtml(card.example)}</div>` : ""}
-                  ${card.trick ? `<div class="fc-hint-box"><strong>Memory Trick:</strong> ${escapeHtml(card.trick)}</div>` : ""}
-                </div>
-                <div class="fc-face-foot">Press 1 for Study again, 2 for Know it</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="fc-controls-row">
-          <button type="button" class="fc-nav-btn" id="fc-btn-prev" title="Previous (Left Arrow)">Prev</button>
-          <button type="button" class="fc-grade-btn fc-again" id="fc-btn-again" title="Mark for review (1)">Study again <kbd class="reading-kbd">1</kbd></button>
-          <button type="button" class="fc-grade-btn fc-know" id="fc-btn-know" title="Mark as known (2)">Know it <kbd class="reading-kbd">2</kbd></button>
-          <button type="button" class="fc-nav-btn" id="fc-btn-next" title="Next (Right Arrow)">Next</button>
-        </div>
-
-        <div class="fc-list-section">
-          <div class="fc-list-title">All cards in this unit (${allCards.length})</div>
-          <div class="fc-list-grid">
-            ${deck.map((item, i) => `
-              <button type="button" class="fc-list-row ${i === state.index ? "active" : ""} ${knownSet.has(item.id) ? "known" : ""}" data-fc-idx="${i}">
-                <span class="fc-list-kind">${escapeHtml(item.kind)}</span>
-                <span class="fc-list-front">${escapeHtml(item.front)}</span>
-                <span class="fc-list-back">${escapeHtml(item.back)}</span>
-              </button>
-            `).join("")}
-          </div>
-        </div>
-      `;
-
-      document.getElementById("fc-active-card")?.addEventListener("click", () => {
-        state.flipped = !state.flipped;
-        document.getElementById("fc-active-card")?.classList.toggle("is-flipped", state.flipped);
-        if (window.sounds) window.sounds.playClick();
-      });
-
-      document.getElementById("fc-btn-prev")?.addEventListener("click", () => state.prev());
-      document.getElementById("fc-btn-next")?.addEventListener("click", () => state.next());
-      document.getElementById("fc-btn-again")?.addEventListener("click", () => state.markAgain());
-      document.getElementById("fc-btn-know")?.addEventListener("click", () => state.markKnow());
-
-      document.getElementById("fc-btn-shuffle")?.addEventListener("click", () => {
-        for (let i = state.cards.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [state.cards[i], state.cards[j]] = [state.cards[j], state.cards[i]];
-        }
-        state.index = 0;
-        state.flipped = false;
-        if (window.sounds) window.sounds.playClick();
-        render();
-      });
-
-      document.getElementById("fc-btn-filter")?.addEventListener("click", () => {
-        state.reviewOnly = !state.reviewOnly;
-        state.index = 0;
-        state.flipped = false;
-        if (window.sounds) window.sounds.playClick();
-        render();
-      });
-
-      document.getElementById("fc-btn-reset")?.addEventListener("click", () => {
-        knownSet.clear();
-        saveKnown();
-        state.reviewOnly = false;
-        state.index = 0;
-        state.flipped = false;
-        if (window.sounds) window.sounds.playClick();
-        render();
-      });
-
-      container.querySelectorAll(".fc-list-row").forEach((row) => {
-        row.addEventListener("click", () => {
-          const idx = parseInt(row.dataset.fcIdx, 10);
-          if (!Number.isNaN(idx)) {
-            state.index = idx;
-            state.flipped = false;
-            if (window.sounds) window.sounds.playClick();
-            render();
-          }
-        });
-      });
-    };
-
-    state.flip = () => {
-      state.flipped = !state.flipped;
-      document.getElementById("fc-active-card")?.classList.toggle("is-flipped", state.flipped);
-      if (window.sounds) window.sounds.playClick();
-    };
-
-    state.next = () => {
-      const deck = getVisibleCards();
-      if (deck.length <= 1) return;
-      state.index = (state.index + 1) % deck.length;
-      state.flipped = false;
-      if (window.sounds) window.sounds.playAsmrSlide();
-      render();
-    };
-
-    state.prev = () => {
-      const deck = getVisibleCards();
-      if (deck.length <= 1) return;
-      state.index = (state.index - 1 + deck.length) % deck.length;
-      state.flipped = false;
-      if (window.sounds) window.sounds.playAsmrSlide();
-      render();
-    };
-
-    state.markAgain = () => {
-      const deck = getVisibleCards();
-      const card = deck[state.index];
-      if (!card) return;
-      knownSet.delete(card.id);
-      saveKnown();
-      if (deck.length > 1) state.index = (state.index + 1) % deck.length;
-      state.flipped = false;
-      if (window.sounds) window.sounds.playClick();
-      render();
-    };
-
-    state.markKnow = () => {
-      const deck = getVisibleCards();
-      const card = deck[state.index];
-      if (!card) return;
-      knownSet.add(card.id);
-      saveKnown();
-      const nextDeck = getVisibleCards();
-      if (nextDeck.length > 0 && !state.reviewOnly) {
-        state.index = (state.index + 1) % nextDeck.length;
-      } else if (state.index >= nextDeck.length) {
-        state.index = 0;
-      }
-      state.flipped = false;
-      if (window.sounds) window.sounds.playSuccess();
-      render();
-    };
-
-    render();
   }
 
   cleanupInteractiveSimulators() {
@@ -9784,7 +9482,6 @@ class ScienceIoApp {
     });
 
     document.getElementById("modal-tab-notes")?.addEventListener("click", () => this.switchModalTab("notes"));
-    document.getElementById("modal-tab-flashcards")?.addEventListener("click", () => this.switchModalTab("flashcards"));
     document.getElementById("modal-tab-practice")?.addEventListener("click", () => this.switchModalTab("practice"));
 
     // Collapsible notes viewer header
@@ -10194,30 +9891,12 @@ class ScienceIoApp {
 
       if (notesOpen && !typing) {
         const notesPaneVisible = !document.getElementById("pane-structured-notes")?.classList.contains("hidden");
-        const flashcardsPaneVisible = !document.getElementById("pane-flashcards")?.classList.contains("hidden");
         if (notesPaneVisible && (e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           this.toggleTestMode();
         } else if (notesPaneVisible && this.isTestMode && (e.code === "Space" || e.key === " ") && !e.repeat) {
           e.preventDefault();
           this.revealNextCloze();
-        } else if (flashcardsPaneVisible && this._flashcardState) {
-          if ((e.code === "Space" || e.key === " ") && !e.repeat) {
-            e.preventDefault();
-            this._flashcardState.flip();
-          } else if (e.key === "ArrowRight") {
-            e.preventDefault();
-            if (!e.repeat) this._flashcardState.next();
-          } else if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            if (!e.repeat) this._flashcardState.prev();
-          } else if (e.key === "1" && !e.repeat) {
-            e.preventDefault();
-            this._flashcardState.markAgain();
-          } else if (e.key === "2" && !e.repeat) {
-            e.preventDefault();
-            this._flashcardState.markKnow();
-          }
         }
       }
     });
