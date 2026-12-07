@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=83.0">
+  <link rel="stylesheet" href="ios27.css?v=84.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -263,6 +263,10 @@
               <span class="travel-icon"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><line x1="5" y1="4.5" x2="11" y2="4.5"/><circle cx="5.5" cy="7.5" r=".7"/><circle cx="8" cy="7.5" r=".7"/><circle cx="10.5" cy="7.5" r=".7"/><circle cx="5.5" cy="10" r=".7"/><circle cx="8" cy="10" r=".7"/><line x1="10.5" y1="9.5" x2="10.5" y2="12"/></svg></span>
               <span class="travel-name">Calc</span>
             </button>
+            <button type="button" class="mac-travel-pill" data-place="music" title="Music Player">
+              <span class="travel-icon"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 12V3.5l8-1.5v8.5"/><circle cx="4" cy="12" r="2"/><circle cx="12" cy="10.5" r="2"/></svg></span>
+              <span class="travel-name">Music</span>
+            </button>
             <button type="button" class="mac-travel-pill" data-place="aboutme" title="About Me">
               <span class="travel-icon"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="4.8" r="2.6"/><path d="M2.8 14a5.2 5.2 0 0 1 10.4 0"/></svg></span>
               <span class="travel-name">About Me</span>
@@ -305,6 +309,11 @@
             <span class="nav-idx">03</span>
             <span class="nav-label">Calc</span>
             <span class="nav-kbd">⌘3</span>
+          </button>
+          <button class="nav-link" id="nav-btn-music" data-scroll="music-player-section">
+            <span class="nav-idx">04</span>
+            <span class="nav-label">Music</span>
+            <span class="nav-kbd">⌘4</span>
           </button>
         </div>
 
@@ -624,6 +633,168 @@
           <div class="history-label"><svg class="ui-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><polyline points="8 4.5 8 8 10.5 9.5"/></svg> Recent:</div>
           <div class="history-tags-scroll" id="calc-history-tags">
             <span class="history-pill-placeholder">History</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MUSIC PLAYER TAB SECTION -->
+    <section id="music-player-section" class="music-player-section">
+      <div class="music-app-shell" id="music-app-shell">
+        <div class="music-wave-bg" aria-hidden="true"></div>
+
+        <!-- Top Navigation & Search Bar -->
+        <div class="music-top-bar">
+          <div class="music-nav-left">
+            <button type="button" class="music-back-btn" id="music-btn-back" title="Back" disabled aria-label="Go back">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="10 3 5 8 10 13"/></svg>
+            </button>
+            <button type="button" class="music-top-tab active" id="music-nav-home">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.2 7.2 8 2.2l5.8 5v6.1a1 1 0 0 1-1 1H9.8V10H6.2v4.3H3.2a1 1 0 0 1-1-1z"/></svg>
+              <span>home</span>
+            </button>
+            <button type="button" class="music-top-tab" id="music-nav-library">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="3" x2="3" y2="13"/><line x1="6.5" y1="3" x2="6.5" y2="13"/><line x1="10" y1="3.5" x2="13.5" y2="12.5"/></svg>
+              <span>library</span>
+            </button>
+          </div>
+
+          <div class="music-search-wrap">
+            <svg class="music-search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><line x1="14" y1="14" x2="10.6" y2="10.6"/></svg>
+            <input type="search" id="music-search-input" class="music-search-input" placeholder="songs, albums, artists" autocomplete="off" spellcheck="false" />
+            <button type="button" class="music-search-clear hidden" id="music-search-clear" title="Clear search">&times;</button>
+          </div>
+        </div>
+
+        <!-- Scrollable Main Viewport -->
+        <div class="music-main-viewport" id="music-main-viewport">
+          <!-- VIEW 1: HOME (NEW RELEASES + TOP HITS) -->
+          <div id="music-home-view" class="music-view active">
+            <h2 class="music-greeting" id="music-greeting">good morning</h2>
+
+            <div class="music-section-block">
+              <div class="music-section-header">
+                <h3 class="music-section-title">new releases</h3>
+              </div>
+              <div class="music-albums-shelf" id="music-new-releases-shelf">
+                <div class="music-loading-msg">Loading new releases...</div>
+              </div>
+            </div>
+
+            <div class="music-section-block">
+              <div class="music-section-header">
+                <h3 class="music-section-title">top hits</h3>
+                <button type="button" class="music-play-all-btn" id="music-play-all-hits">
+                  <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><polygon points="3.5 2 13.5 8 3.5 14"/></svg>
+                  <span>play all</span>
+                </button>
+              </div>
+              <div class="music-hits-grid" id="music-top-hits-grid">
+                <div class="music-loading-msg">Loading top hits...</div>
+              </div>
+            </div>
+
+            <div class="music-section-block" id="music-mp3-block">
+              <div class="music-section-header">
+                <h3 class="music-section-title">free full mp3 streams</h3>
+                <button type="button" class="music-play-all-btn" id="music-play-all-mp3">
+                  <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><polygon points="3.5 2 13.5 8 3.5 14"/></svg>
+                  <span>play all</span>
+                </button>
+              </div>
+              <div class="music-hits-grid" id="music-mp3-grid"></div>
+            </div>
+          </div>
+
+          <!-- VIEW 2: SEARCH RESULTS -->
+          <div id="music-search-view" class="music-view hidden">
+            <div class="music-section-header">
+              <h2 class="music-greeting" id="music-search-heading">search results</h2>
+            </div>
+            <div id="music-search-results"></div>
+          </div>
+
+          <!-- VIEW 3: ALBUM / ARTIST DETAIL -->
+          <div id="music-detail-view" class="music-view hidden">
+            <div id="music-detail-content"></div>
+          </div>
+
+          <!-- VIEW 4: LIBRARY (SAVED & RECENT) -->
+          <div id="music-library-view" class="music-view hidden">
+            <h2 class="music-greeting">your library</h2>
+            <div id="music-library-content"></div>
+          </div>
+        </div>
+
+        <!-- Optional Stage / Official Full Stream Embed + Queue Overlay -->
+        <div class="music-float-drawer hidden" id="music-queue-drawer">
+          <div class="music-drawer-head">
+            <span>up next</span>
+            <button type="button" class="music-drawer-close" id="music-queue-close">&times;</button>
+          </div>
+          <div class="music-queue-list" id="music-queue-list"></div>
+        </div>
+
+        <div class="music-stage-pip hidden" id="music-stage-pip">
+          <div class="music-stage-pip-bar">
+            <span id="music-stage-label">Full Stream</span>
+            <button type="button" class="music-drawer-close" id="music-stage-close" title="Minimize">&times;</button>
+          </div>
+          <div id="music-yt-host"></div>
+        </div>
+
+        <!-- Bottom Persistent Player Transport Bar -->
+        <div class="music-player-bar" id="music-player-bar">
+          <div class="music-now-playing" id="music-now-playing">
+            <div class="music-np-art-wrap hidden" id="music-np-art-wrap">
+              <img id="music-np-art" src="" alt="" />
+            </div>
+            <div class="music-np-meta">
+              <div class="music-np-title" id="music-np-title">pick a song to start listening</div>
+              <div class="music-np-artist" id="music-np-artist"></div>
+            </div>
+            <button type="button" class="music-np-save-btn hidden" id="music-np-save-btn" title="Save to library">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 13.7S2 9.9 2 5.6A3.2 3.2 0 0 1 8 3.8a3.2 3.2 0 0 1 6 1.8c0 4.3-6 8.1-6 8.1z"/></svg>
+            </button>
+          </div>
+
+          <div class="music-controls-center">
+            <div class="music-transport-buttons">
+              <button type="button" class="music-ctrl-icon" id="music-btn-shuffle" title="Shuffle">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 2.5 13.5 5 11 7.5"/><polyline points="11 8.5 13.5 11 11 13.5"/><path d="M2.5 5h3l4.5 6h3.5"/><path d="M2.5 11h3l1.3-1.7M9.7 6.7L10 6h3.5"/></svg>
+              </button>
+              <button type="button" class="music-ctrl-icon" id="music-btn-prev" title="Previous">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><rect x="3" y="3.5" width="2" height="9" rx=".6"/><polygon points="5.5 8 13 3.5 13 12.5"/></svg>
+              </button>
+              <button type="button" class="music-play-circle" id="music-btn-play" title="Play / Pause">
+                <svg id="music-play-svg" viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><polygon points="4.5 2.5 13.5 8 4.5 13.5"/></svg>
+                <svg id="music-pause-svg" class="hidden" viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><rect x="3.5" y="2.8" width="3.2" height="10.4" rx=".8"/><rect x="9.3" y="2.8" width="3.2" height="10.4" rx=".8"/></svg>
+              </button>
+              <button type="button" class="music-ctrl-icon" id="music-btn-next" title="Next">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><polygon points="3 3.5 10.5 8 3 12.5"/><rect x="11" y="3.5" width="2" height="9" rx=".6"/></svg>
+              </button>
+              <button type="button" class="music-ctrl-icon" id="music-btn-repeat" title="Repeat">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="11.5 2 14 4.5 11.5 7"/><path d="M2.5 8V6a1.5 1.5 0 0 1 1.5-1.5h10"/><polyline points="4.5 14 2 11.5 4.5 9"/><path d="M13.5 8v2a1.5 1.5 0 0 1-1.5 1.5H2"/></svg>
+              </button>
+            </div>
+            <div class="music-scrub-row">
+              <span class="music-time-label" id="music-time-cur">0:00</span>
+              <input type="range" class="music-seek-slider" id="music-seek-slider" min="0" max="100" value="0" step="0.5" aria-label="Seek track" />
+              <span class="music-time-label" id="music-time-dur">0:00</span>
+            </div>
+          </div>
+
+          <div class="music-controls-right">
+            <button type="button" class="music-ctrl-icon" id="music-btn-stage" title="Show player video / status">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9.5" cy="5.5" r="2.5"/><path d="M7.5 7.5 3.5 11.5l1 1 4-4"/><line x1="2.5" y1="13.5" x2="5" y2="11"/></svg>
+            </button>
+            <button type="button" class="music-ctrl-icon" id="music-btn-queue" title="Queue">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2.5" y1="4" x2="11" y2="4"/><line x1="2.5" y1="8" x2="9" y2="8"/><line x1="2.5" y1="12" x2="13.5" y2="12"/><polygon points="11.5 6 14.5 7.7 11.5 9.4" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button type="button" class="music-ctrl-icon" id="music-btn-mute" title="Mute">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="7.5 3.5 4 6 1.5 6 1.5 10 4 10 7.5 12.5"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.5 6.5 0 0 1 0 9"/></svg>
+            </button>
+            <input type="range" class="music-vol-slider" id="music-vol-slider" min="0" max="100" value="85" aria-label="Volume" />
           </div>
         </div>
       </div>
@@ -1455,6 +1626,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=158.0"></script>
+  <script src="app.js?v=159.0"></script>
 </body>
 </html>
