@@ -14974,9 +14974,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let activeInput = null;
   document.addEventListener("focusin", (e) => {
-    if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") {
+    if ((e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") && !e.target.closest("#music-player-section")) {
       activeInput = e.target;
       mk.classList.remove("hidden");
+    } else if (e.target.closest("#music-player-section")) {
+      activeInput = null;
+      mk.classList.add("hidden");
     }
   });
   document.addEventListener("focusout", () => {
@@ -15028,6 +15031,8 @@ class SkienceMusicPlayer {
     this.searchTimer = null;
     this.progressTimer = null;
     this.stageVisible = false;
+    this.isSeeking = false;
+    this._playToken = 0;
     this.library = this.loadLibrary();
   }
 
@@ -15159,11 +15164,11 @@ class SkienceMusicPlayer {
 
     document.getElementById("music-play-all-hits")?.addEventListener("click", () => {
       const hits = this.browseData?.topHits || [];
-      if (hits.length) this.playFromList(hits, 0);
+      if (hits.length) this.playFromList(hits, 0, { allowInitialShuffle: true });
     });
     document.getElementById("music-play-all-mp3")?.addEventListener("click", () => {
       const mp3s = this.browseData?.freshMp3 || [];
-      if (mp3s.length) this.playFromList(mp3s, 0);
+      if (mp3s.length) this.playFromList(mp3s, 0, { allowInitialShuffle: true });
     });
 
     document.getElementById("music-btn-play")?.addEventListener("click", () => this.togglePlay());
@@ -15187,11 +15192,20 @@ class SkienceMusicPlayer {
     });
 
     const seekSlider = document.getElementById("music-seek-slider");
+    seekSlider?.addEventListener("pointerdown", () => { this.isSeeking = true; });
     seekSlider?.addEventListener("input", () => {
+      this.isSeeking = true;
       const pct = Number(seekSlider.value) || 0;
       const dur = this.getCurrentDuration();
-      if (dur > 0) this.seekTo((pct / 100) * dur);
+      const curEl = document.getElementById("music-time-cur");
+      if (dur > 0) {
+        const targetSec = (pct / 100) * dur;
+        if (curEl) curEl.textContent = this.formatDuration(targetSec);
+        this.seekTo(targetSec);
+      }
     });
+    seekSlider?.addEventListener("change", () => { this.isSeeking = false; });
+    window.addEventListener("pointerup", () => { this.isSeeking = false; }, { passive: true });
 
     const volSlider = document.getElementById("music-vol-slider");
     volSlider?.addEventListener("input", () => {
@@ -15425,7 +15439,7 @@ class SkienceMusicPlayer {
         sec.className = "music-section-block";
         sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">songs</h3><button type="button" class="music-play-all-btn" id="music-search-play-songs">▶ play all</button></div><div class="music-hits-grid"></div>`;
         this.renderTracksGrid(sec.querySelector(".music-hits-grid"), songs);
-        sec.querySelector("#music-search-play-songs")?.addEventListener("click", () => this.playFromList(songs, 0));
+        sec.querySelector("#music-search-play-songs")?.addEventListener("click", () => this.playFromList(songs, 0, { allowInitialShuffle: true }));
         body.appendChild(sec);
       }
 
@@ -15454,7 +15468,7 @@ class SkienceMusicPlayer {
           const card = document.createElement("div");
           card.className = "music-artist-card";
           card.innerHTML = `
-            <img src="${escapeHtml(art.picture)}" alt="${escapeHtml(art.name)}" loading="lazy" />
+            <img src="${escapeHtml(art.picture)}" alt="${escapeHtml(art.name)}" loading="lazy" onerror="this.style.opacity='0'" />
             <div class="music-album-title">${escapeHtml(art.name)}</div>
           `;
           card.addEventListener("click", () => this.openArtist(art.id));
@@ -15471,7 +15485,7 @@ class SkienceMusicPlayer {
     try {
       const data = await this.api("album", { id: albumId });
       if (Array.isArray(data.tracks) && data.tracks.length) {
-        this.playFromList(data.tracks, 0);
+        this.playFromList(data.tracks, 0, { allowInitialShuffle: true });
       }
     } catch (_) {}
   }
@@ -15487,7 +15501,7 @@ class SkienceMusicPlayer {
       const tracks = data.tracks || [];
       box.innerHTML = `
         <div class="music-detail-hero">
-          <img class="music-detail-cover" src="${escapeHtml(alb.cover)}" alt="" />
+          <img class="music-detail-cover" src="${escapeHtml(alb.cover)}" alt="" onerror="this.style.opacity='0'" />
           <div>
             <h2 class="music-greeting" style="margin-bottom: 6px;">${escapeHtml(alb.title || "Album")}</h2>
             <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${escapeHtml(alb.artist || "")}${alb.year ? ` • ${escapeHtml(alb.year)}` : ""}</p>
@@ -15499,7 +15513,7 @@ class SkienceMusicPlayer {
       const listEl = box.querySelector("#music-detail-tracks");
       tracks.forEach((t, idx) => listEl.appendChild(this.buildTrackRow(t, tracks, idx)));
       box.querySelector("#music-detail-play-all")?.addEventListener("click", () => {
-        if (tracks.length) this.playFromList(tracks, 0);
+        if (tracks.length) this.playFromList(tracks, 0, { allowInitialShuffle: true });
       });
     } catch (_) {
       box.innerHTML = `<div class="music-loading-msg">Could not load album tracks.</div>`;
@@ -15518,7 +15532,7 @@ class SkienceMusicPlayer {
       const albums = data.albums || [];
       box.innerHTML = `
         <div class="music-detail-hero">
-          <img class="music-detail-cover artist-round" src="${escapeHtml(art.picture)}" alt="" />
+          <img class="music-detail-cover artist-round" src="${escapeHtml(art.picture)}" alt="" onerror="this.style.opacity='0'" />
           <div>
             <h2 class="music-greeting" style="margin-bottom: 6px;">${escapeHtml(art.name || "Artist")}</h2>
             <button type="button" class="music-play-all-btn" id="music-artist-play-all">▶ play top tracks</button>
@@ -15537,7 +15551,7 @@ class SkienceMusicPlayer {
       tracks.forEach((t, idx) => tracksEl.appendChild(this.buildTrackRow(t, tracks, idx)));
       this.renderAlbumShelf(box.querySelector("#music-artist-albums"), albums);
       box.querySelector("#music-artist-play-all")?.addEventListener("click", () => {
-        if (tracks.length) this.playFromList(tracks, 0);
+        if (tracks.length) this.playFromList(tracks, 0, { allowInitialShuffle: true });
       });
     } catch (_) {
       box.innerHTML = `<div class="music-loading-msg">Could not load artist page.</div>`;
@@ -15559,7 +15573,7 @@ class SkienceMusicPlayer {
       sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">saved songs</h3><button type="button" class="music-play-all-btn" id="music-lib-play-saved">▶ play all</button></div><div class="music-detail-list"></div>`;
       const listEl = sec.querySelector(".music-detail-list");
       saved.forEach((t, idx) => listEl.appendChild(this.buildTrackRow(t, saved, idx)));
-      sec.querySelector("#music-lib-play-saved")?.addEventListener("click", () => this.playFromList(saved, 0));
+      sec.querySelector("#music-lib-play-saved")?.addEventListener("click", () => this.playFromList(saved, 0, { allowInitialShuffle: true }));
       box.appendChild(sec);
     }
     if (recent.length) {
@@ -15585,10 +15599,10 @@ class SkienceMusicPlayer {
     });
   }
 
-  playFromList(list, index) {
+  playFromList(list, index, { allowInitialShuffle = false } = {}) {
     this.queue = Array.isArray(list) ? [...list] : [];
     const targetIdx =
-      this.isShuffle && this.queue.length > 1 && index === 0
+      allowInitialShuffle && this.isShuffle && this.queue.length > 1
         ? Math.floor(Math.random() * this.queue.length)
         : index;
     this.playAtIndex(Math.max(0, Math.min(targetIdx, this.queue.length - 1)));
@@ -15596,12 +15610,28 @@ class SkienceMusicPlayer {
 
   async playAtIndex(idx) {
     if (!this.queue[idx]) return;
+    const token = ++this._playToken;
     this.queueIndex = idx;
     const track = this.queue[idx];
     this.currentTrack = track;
+    this.isPlaying = false;
+    this.ytCandidates = [];
+    this.ytCandidateIndex = 0;
+
+    // Reset current playback position immediately for crisp visual feedback
+    const curEl = document.getElementById("music-time-cur");
+    const slider = document.getElementById("music-seek-slider");
+    if (curEl) curEl.textContent = "0:00";
+    if (slider) slider.value = "0";
+
     this.recordRecentTrack(track);
     this.updateNowPlayingUi(track);
+    this.updatePlayButton();
     this.highlightActiveTrackRow();
+    const qDrawer = document.getElementById("music-queue-drawer");
+    if (qDrawer && !qDrawer.classList.contains("hidden")) {
+      this.renderQueue();
+    }
 
     // Pause background ambient study music so tracks never overlap
     if (typeof bgMusic !== "undefined" && bgMusic && bgMusic.audio && !bgMusic.audio.paused) {
@@ -15623,8 +15653,13 @@ class SkienceMusicPlayer {
     }
 
     try {
-      const resolved = await this.api("resolve", { title: track.title, artist: track.artist });
-      if (this.currentTrack?.id !== track.id) return;
+      const resolved = await this.api("resolve", {
+        title: track.title,
+        artist: track.artist,
+        album: track.album || "",
+        duration: track.duration || ""
+      });
+      if (token !== this._playToken || this.currentTrack?.id !== track.id) return;
 
       if (resolved.x8rrStreamUrl) {
         this.mode = "audio";
@@ -15641,10 +15676,12 @@ class SkienceMusicPlayer {
         this.ytCandidateIndex = 0;
         this.mode = "youtube";
         this.updateStageVisibility();
-        await this.playYouTubeCandidate();
+        await this.playYouTubeCandidate(token);
         return;
       }
     } catch (_) {}
+
+    if (token !== this._playToken) return;
 
     if (track.previewUrl) {
       this.mode = "audio";
@@ -15652,6 +15689,11 @@ class SkienceMusicPlayer {
       this.audio.src = track.previewUrl;
       this.applyVolume();
       this.audio.play().catch(() => {});
+    } else {
+      this.mode = "idle";
+      this.updateStageVisibility();
+      const artistEl = document.getElementById("music-np-artist");
+      if (artistEl) artistEl.textContent = `${track.artist || ""} • Stream unavailable`;
     }
   }
 
@@ -15680,55 +15722,83 @@ class SkienceMusicPlayer {
     }
   }
 
-  async playYouTubeCandidate() {
+  async playYouTubeCandidate(token = this._playToken) {
+    if (token !== this._playToken) return;
     const vid = this.ytCandidates[this.ytCandidateIndex];
     if (!vid) {
       if (this.currentTrack?.previewUrl) {
         this.mode = "audio";
         this.updateStageVisibility();
+        const artistEl = document.getElementById("music-np-artist");
+        if (artistEl) artistEl.textContent = `${this.currentTrack.artist || ""} • 30s Preview`;
         this.audio.src = this.currentTrack.previewUrl;
+        this.applyVolume();
         this.audio.play().catch(() => {});
+      } else {
+        this.mode = "idle";
+        this.isPlaying = false;
+        this.updatePlayButton();
+        this.updateStageVisibility();
       }
       return;
     }
 
     await this.ensureYouTubeApi();
-    if (this.mode !== "youtube") return;
+    if (token !== this._playToken || this.mode !== "youtube") return;
 
     if (!this.ytPlayer) {
-      await new Promise((resolve) => {
-        this.ytPlayer = new window.YT.Player("music-yt-host", {
-          height: "135",
-          width: "240",
-          videoId: vid,
-          playerVars: { autoplay: 1, controls: 1, modestbranding: 1, rel: 0 },
-          events: {
-            onReady: (e) => {
-              this.applyVolume();
-              e.target.playVideo();
-              resolve();
+      if (!this._ytCreatingPromise) {
+        this._ytCreatingPromise = new Promise((resolve) => {
+          this.ytPlayer = new window.YT.Player("music-yt-host", {
+            height: "200",
+            width: "260",
+            videoId: vid,
+            playerVars: {
+              autoplay: 1,
+              controls: 1,
+              modestbranding: 1,
+              rel: 0,
+              enablejsapi: 1,
+              origin: window.location.origin
             },
-            onStateChange: (e) => {
-              if (this.mode !== "youtube") return;
-              if (e.data === window.YT.PlayerState.PLAYING) {
-                this.isPlaying = true;
-                this.updatePlayButton();
-                this.startProgressTicker();
-              } else if (e.data === window.YT.PlayerState.PAUSED) {
-                this.isPlaying = false;
-                this.updatePlayButton();
-              } else if (e.data === window.YT.PlayerState.ENDED) {
-                this.handleTrackEnded();
+            events: {
+              onReady: (e) => {
+                this._ytCreatingPromise = null;
+                this.applyVolume();
+                const desiredVid = this.ytCandidates[this.ytCandidateIndex];
+                if (this.mode === "youtube" && desiredVid) {
+                  if (desiredVid !== vid && typeof e.target.loadVideoById === "function") {
+                    e.target.loadVideoById(desiredVid);
+                  } else {
+                    e.target.playVideo();
+                  }
+                }
+                resolve();
+              },
+              onStateChange: (e) => {
+                if (this.mode !== "youtube") return;
+                if (e.data === window.YT.PlayerState.PLAYING) {
+                  this.isPlaying = true;
+                  this.updatePlayButton();
+                  this.startProgressTicker();
+                } else if (e.data === window.YT.PlayerState.PAUSED) {
+                  this.isPlaying = false;
+                  this.updatePlayButton();
+                } else if (e.data === window.YT.PlayerState.ENDED) {
+                  this.handleTrackEnded();
+                }
+              },
+              onError: () => {
+                if (this.mode !== "youtube") return;
+                this.ytCandidateIndex++;
+                this.playYouTubeCandidate(this._playToken);
               }
-            },
-            onError: () => {
-              if (this.mode !== "youtube") return;
-              this.ytCandidateIndex++;
-              this.playYouTubeCandidate();
             }
-          }
+          });
         });
-      });
+      }
+      await this._ytCreatingPromise;
+      return;
     } else if (typeof this.ytPlayer.loadVideoById === "function") {
       this.applyVolume();
       this.ytPlayer.loadVideoById(vid);
@@ -15823,6 +15893,7 @@ class SkienceMusicPlayer {
   startProgressTicker() {
     clearInterval(this.progressTimer);
     this.progressTimer = setInterval(() => {
+      if (this.isSeeking) return;
       const cur = this.getCurrentTime();
       const dur = this.getCurrentDuration();
       const curEl = document.getElementById("music-time-cur");

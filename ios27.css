@@ -4332,7 +4332,7 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   right: 18px;
   bottom: 84px;
   z-index: 11;
-  width: 240px;
+  width: 260px;
   background: #101118;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 12px;
@@ -4342,8 +4342,8 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
 
 .music-stage-pip.hidden-visual {
   position: absolute;
-  width: 220px;
-  height: 124px;
+  width: 260px;
+  height: 234px;
   right: 18px;
   bottom: 84px;
   opacity: 0.001;
@@ -4353,7 +4353,7 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
 
 #music-yt-host {
   width: 100%;
-  height: 135px;
+  height: 200px;
   background: #000;
 }
 
