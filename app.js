@@ -11892,8 +11892,32 @@ class ScienceIoApp {
     let isDraggingScrubber = false;
     let currentActionHandler = null;
 
-    // Helper: Dynamic track title & metadata resolution
+    // Helper: Dynamic track title & metadata resolution (Music Player tab or Background Audio)
+    const getActiveMusicPlayer = () => {
+      const mp = this.musicPlayer || window.app?.musicPlayer;
+      const bgAudio = document.getElementById("bg-music-player");
+      const bgPlaying = !!(bgAudio && !bgAudio.paused && !bgAudio.muted);
+      if (mp && mp.currentTrack && (mp.isPlaying || !bgPlaying)) return mp;
+      return null;
+    };
+
     const getDynamicTrackInfo = () => {
+      const mp = getActiveMusicPlayer();
+      if (mp && mp.currentTrack) {
+        const t = mp.currentTrack;
+        const isPlaying = Boolean(mp.isPlaying);
+        const artist = t.artist || "";
+        return {
+          title: t.title || "Music",
+          subtitle: artist ? `${artist} • ${isPlaying ? "Playing" : "Paused"}` : (isPlaying ? "Now Playing" : "Paused"),
+          isPlaying,
+          rawTitle: t.title || "",
+          coverArt: t.cover || null,
+          artist,
+          isMusicPlayer: true
+        };
+      }
+
       const current = window.bgMusic?.currentTrack || bgMusic?.currentTrack;
       const bgAudio = document.getElementById("bg-music-player");
       let rawTitle = current?.title || current?.name;
@@ -11992,13 +12016,16 @@ class ScienceIoApp {
 
     const syncMacDeckUI = () => {
       const track = getDynamicTrackInfo();
+      const mp = track.isMusicPlayer ? getActiveMusicPlayer() : null;
       const bgAudio = document.getElementById("bg-music-player");
-      const isPlaying = bgAudio && !bgAudio.paused && !bgAudio.muted;
+      const isPlaying = track.isMusicPlayer
+        ? Boolean(mp && mp.isPlaying)
+        : Boolean(bgAudio && !bgAudio.paused && !bgAudio.muted);
 
       if (macTrackTitle) macTrackTitle.textContent = track.title;
       if (macTrackSub) macTrackSub.textContent = track.subtitle;
       if (macChangeMusicBtn) {
-        macChangeMusicBtn.classList.toggle("hidden", !isCustomMusicTrack());
+        macChangeMusicBtn.classList.toggle("hidden", track.isMusicPlayer || !isCustomMusicTrack());
       }
 
       if (macPlaypauseGlyph) {
@@ -12028,19 +12055,25 @@ class ScienceIoApp {
         macLiveEq.classList.toggle("playing", isPlaying);
       }
       if (macMuteGlyph) {
-        const isMuted = bgAudio && (bgAudio.muted || bgAudio.volume === 0 || !sounds.enabled);
+        const isMuted = track.isMusicPlayer
+          ? Boolean(mp && mp.isMuted)
+          : Boolean(bgAudio && (bgAudio.muted || bgAudio.volume === 0 || !sounds.enabled));
         macMuteGlyph.innerHTML = isMuted ? UI_SVG.mute : UI_SVG.volume;
       }
 
-      if (!isDraggingScrubber && bgAudio && macSlider && macCurTime && macTotTime) {
-        const cur = bgAudio.currentTime || 0;
-        const dur = bgAudio.duration || 0;
+      if (!isDraggingScrubber && macSlider && macCurTime && macTotTime) {
+        const cur = track.isMusicPlayer ? (mp?.getCurrentTime?.() || 0) : (bgAudio?.currentTime || 0);
+        const dur = track.isMusicPlayer ? (mp?.getCurrentDuration?.() || 0) : (bgAudio?.duration || 0);
         macCurTime.textContent = formatMacTime(cur);
         if (dur > 0) {
           macTotTime.textContent = formatMacTime(dur);
           const percent = Math.min(100, Math.max(0, (cur / dur) * 100));
           macSlider.value = percent;
           if (macSliderFill) macSliderFill.style.width = `${percent}%`;
+        } else {
+          macTotTime.textContent = "0:00";
+          macSlider.value = 0;
+          if (macSliderFill) macSliderFill.style.width = "0%";
         }
       }
 
@@ -12187,7 +12220,7 @@ class ScienceIoApp {
       islandPod.classList.remove("island-idle", "island-compact", "island-mac-open");
       islandPod.classList.add("island-expanded");
 
-      const currentCover = coverArt || (window.bgMusic?.currentTrack?.coverArt);
+      const currentCover = coverArt ?? (getDynamicTrackInfo().coverArt || window.bgMusic?.currentTrack?.coverArt);
       const islandMiniCover = document.getElementById("island-cover-art-mini");
 
       if (currentCover) {
@@ -12446,10 +12479,9 @@ class ScienceIoApp {
         return;
       }
 
-      // Priority 2: If background music is playing, transition to compact ambient mode
-      const bgAudio = document.getElementById("bg-music-player");
-      const isMusicPlaying = bgAudio && !bgAudio.paused && !bgAudio.muted;
+      // Priority 2: If music is playing (Music Player or Background Audio), show compact playing pill
       const track = getDynamicTrackInfo();
+      const isMusicPlaying = Boolean(track.isPlaying);
 
       if (isMusicPlaying) {
         if (audioPrivacyDot) audioPrivacyDot.classList.remove("hidden");
@@ -12534,6 +12566,12 @@ class ScienceIoApp {
     // Mac Play/Pause Button
     macPlaypauseBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
+      const mp = getActiveMusicPlayer();
+      if (mp) {
+        mp.togglePlay();
+        setTimeout(syncMacDeckUI, 60);
+        return;
+      }
       const bgAudio = document.getElementById("bg-music-player");
       if (window.bgMusic && typeof window.bgMusic.toggle === "function") {
         window.bgMusic.toggle();
@@ -12547,6 +12585,12 @@ class ScienceIoApp {
     // Mac Next Track / Preset Button (Fast Forward for Custom Songs)
     macNextBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
+      const mp = getActiveMusicPlayer();
+      if (mp) {
+        mp.playNext();
+        setTimeout(syncMacDeckUI, 100);
+        return;
+      }
       const bgAudio = document.getElementById("bg-music-player");
       const current = window.bgMusic?.currentTrack || bgMusic?.currentTrack;
       const isCustom = current && (current.source === "custom" || current.source === "custom_upload");
@@ -12573,6 +12617,12 @@ class ScienceIoApp {
     // Mac Prev Track / Restart Button (Rewind for Custom Songs)
     macPrevBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
+      const mp = getActiveMusicPlayer();
+      if (mp) {
+        mp.playPrev();
+        setTimeout(syncMacDeckUI, 100);
+        return;
+      }
       const bgAudio = document.getElementById("bg-music-player");
       const current = window.bgMusic?.currentTrack || bgMusic?.currentTrack;
       const isCustom = current && (current.source === "custom" || current.source === "custom_upload");
@@ -12607,6 +12657,14 @@ class ScienceIoApp {
     // Mac Mute Button
     macMuteBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
+      const mp = getActiveMusicPlayer();
+      if (mp) {
+        mp.isMuted = !mp.isMuted;
+        mp.applyVolume();
+        syncMacDeckUI();
+        triggerSilentModeHUD(mp.isMuted);
+        return;
+      }
       const bgAudio = document.getElementById("bg-music-player");
       if (bgAudio) {
         bgAudio.muted = !bgAudio.muted;
@@ -12631,9 +12689,19 @@ class ScienceIoApp {
     // Scrubber Slider
     macSlider?.addEventListener("input", (e) => {
       isDraggingScrubber = true;
-      const bgAudio = document.getElementById("bg-music-player");
+      const mp = getActiveMusicPlayer();
       const val = parseFloat(e.target.value);
       if (macSliderFill) macSliderFill.style.width = `${val}%`;
+      if (mp) {
+        const dur = mp.getCurrentDuration();
+        if (dur > 0) {
+          const targetTime = (val / 100) * dur;
+          mp.seekTo(targetTime);
+          if (macCurTime) macCurTime.textContent = formatMacTime(targetTime);
+        }
+        return;
+      }
+      const bgAudio = document.getElementById("bg-music-player");
       if (bgAudio && bgAudio.duration) {
         const targetTime = (val / 100) * bgAudio.duration;
         bgAudio.currentTime = targetTime;
@@ -12761,7 +12829,7 @@ class ScienceIoApp {
       syncMusic: (trackName, isPlaying) => {
         if (isMacOpen) {
           syncMacDeckUI();
-        } else if (isPlaying) {
+        } else if (!isExpanded) {
           collapseIsland();
         }
       }
@@ -12772,6 +12840,7 @@ class ScienceIoApp {
     const bgAudio = document.getElementById("bg-music-player");
     if (bgAudio) {
       bgAudio.addEventListener("play", () => {
+        if (this.musicPlayer?.isPlaying) this.musicPlayer.pausePlayback();
         const track = getDynamicTrackInfo();
         triggerIsland({
           icon: "music",
@@ -15744,6 +15813,13 @@ class SkienceMusicPlayer {
     }
   }
 
+  pausePlayback() {
+    this.isPlaying = false;
+    this.audio.pause();
+    this.stopYtPlayer();
+    this.updatePlayButton();
+  }
+
   startProgressTicker() {
     clearInterval(this.progressTimer);
     this.progressTimer = setInterval(() => {
@@ -15755,6 +15831,9 @@ class SkienceMusicPlayer {
       if (curEl) curEl.textContent = this.formatDuration(cur);
       if (durEl) durEl.textContent = this.formatDuration(dur);
       if (slider && dur > 0) slider.value = String(Math.min(100, (cur / dur) * 100));
+      if (this.isPlaying) {
+        this.app?.dynamicIsland?.syncMusic?.(this.currentTrack?.title, true);
+      }
     }, 500);
   }
 
@@ -15776,6 +15855,24 @@ class SkienceMusicPlayer {
     if (durEl) durEl.textContent = this.formatDuration(track.duration);
     if (saveBtn) saveBtn.classList.remove("hidden");
     this.updateSaveBtn();
+
+    if (this.app?.dynamicIsland?.trigger) {
+      this.app.dynamicIsland.trigger({
+        icon: "music",
+        title: track.title || "Music",
+        subtitle: track.artist ? `${track.artist} • Loading Stream` : "Music Player • Loading",
+        badge: "MUSIC",
+        actionText: "CONTROLS",
+        showEqualizer: !track.cover,
+        isPlaying: true,
+        coverArt: track.cover || "",
+        duration: 3500,
+        action: () => {
+          this.app.dynamicIsland.openMacDeck?.();
+        }
+      });
+    }
+    this.app?.dynamicIsland?.syncMusic?.(track.title, true);
   }
 
   updateSaveBtn() {
@@ -15786,6 +15883,7 @@ class SkienceMusicPlayer {
   updatePlayButton() {
     document.getElementById("music-play-svg")?.classList.toggle("hidden", this.isPlaying);
     document.getElementById("music-pause-svg")?.classList.toggle("hidden", !this.isPlaying);
+    this.app?.dynamicIsland?.syncMusic?.(this.currentTrack?.title, this.isPlaying);
   }
 
   highlightActiveTrackRow() {
