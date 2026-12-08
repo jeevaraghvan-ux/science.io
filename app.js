@@ -16578,6 +16578,40 @@ class SkienceAuthManager {
 
   async init() {
     this.bindEvents();
+
+    // Handle password-reset link immediately (synchronously) before any session network await
+    let openedReset = false;
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashStr = window.location.hash && window.location.hash.includes("resetToken=")
+        ? window.location.hash.replace(/^#/, "")
+        : "";
+      const hashParams = new URLSearchParams(hashStr);
+      const resetToken = (searchParams.get("resetToken") || hashParams.get("resetToken") || "").trim();
+      const resetEmail = (searchParams.get("email") || hashParams.get("email") || "").trim().toLowerCase();
+      if (resetToken && resetEmail) {
+        openedReset = true;
+        this.pendingResetToken = resetToken;
+        this.pendingResetEmail = resetEmail;
+        searchParams.delete("resetToken");
+        searchParams.delete("email");
+        const qs = searchParams.toString();
+        const nextHash = hashStr ? "" : (window.location.hash || "");
+        const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${nextHash}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+        if (this.isSignedIn() || localStorage.getItem(this.storageKey)) {
+          this.clearSession();
+        }
+        this.openModal("reset", "Enter your new password below.");
+        document.getElementById("auth-reset-password")?.focus();
+      }
+    } catch (_) {}
+
+    if (openedReset) {
+      this.updateAccountBadges();
+      return;
+    }
+
     try {
       const saved = JSON.parse(localStorage.getItem(this.storageKey) || "null");
       if (saved && saved.token && saved.user) {
@@ -16597,25 +16631,6 @@ class SkienceAuthManager {
       }
     } catch (_) {}
     this.updateAccountBadges();
-
-    // Open Set New Password modal automatically when arriving via email reset link
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const resetToken = params.get("resetToken")?.trim() || "";
-      const resetEmail = params.get("email")?.trim().toLowerCase() || "";
-      if (resetToken && resetEmail) {
-        this.pendingResetToken = resetToken;
-        this.pendingResetEmail = resetEmail;
-        params.delete("resetToken");
-        params.delete("email");
-        const qs = params.toString();
-        const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash || ""}`;
-        window.history.replaceState({}, document.title, cleanUrl);
-        if (this.isSignedIn()) this.clearSession();
-        this.openModal("reset", "Enter your new password below.");
-        document.getElementById("auth-reset-password")?.focus();
-      }
-    } catch (_) {}
   }
 
   saveSession(token, user) {
@@ -16749,6 +16764,7 @@ class SkienceAuthManager {
       const prefill = document.getElementById("auth-signin-email")?.value?.trim() || "";
       const fEmail = document.getElementById("auth-forgot-email");
       if (prefill && fEmail) fEmail.value = prefill;
+      document.getElementById("auth-forgot-inline-msg")?.classList.add("hidden");
       this.setMode("forgot");
       fEmail?.focus();
     });
@@ -16860,7 +16876,16 @@ class SkienceAuthManager {
       e.preventDefault();
       const email = document.getElementById("auth-forgot-email")?.value?.trim();
       const btn = document.getElementById("auth-forgot-submit");
-      if (btn) btn.disabled = true;
+      const inlineMsg = document.getElementById("auth-forgot-inline-msg");
+      if (inlineMsg) {
+        inlineMsg.classList.add("hidden");
+        inlineMsg.classList.remove("error");
+      }
+      this.showBanner("", false);
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Sending...";
+      }
       try {
         const res = await fetch("/api/auth?action=forgot-password", {
           method: "POST",
@@ -16869,11 +16894,25 @@ class SkienceAuthManager {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not send reset link.");
-        this.showBanner(data.message || "Check your email for the password reset link.", false);
+        const msg = data.message || "Please check your inbox for your password reset link.";
+        this.showBanner(msg, false);
+        if (inlineMsg) {
+          inlineMsg.textContent = msg;
+          inlineMsg.classList.remove("hidden", "error");
+        }
       } catch (err) {
-        this.showBanner(err.message || "Could not send reset link.", true);
+        const errMsg = err.message || "Could not send reset link.";
+        this.showBanner(errMsg, true);
+        if (inlineMsg) {
+          inlineMsg.textContent = errMsg;
+          inlineMsg.classList.add("error");
+          inlineMsg.classList.remove("hidden");
+        }
       } finally {
-        if (btn) btn.disabled = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Send Reset Link";
+        }
       }
     });
 

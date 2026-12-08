@@ -219,23 +219,26 @@ function getResetBaseUrl(req) {
 
 async function sendPasswordResetEmail(email, name, resetUrl) {
   const safeName = String(name || "there").replace(/[<>&]/g, "");
-  const safeHref = String(resetUrl || "").replace(/"/g, "&quot;");
+  const htmlHref = String(resetUrl || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;");
   const brandLink = `<a href="https://skienceisthebest.vercel.app" style="color:#60a5fa; text-decoration:underline;">skience.io</a>`;
   const html = `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
-          <h2 style="margin:0 0 8px; color:#ffffff;">Reset your ${brandLink} password</h2>
+          <h2 style="margin:0 0 8px; color:#ffffff;">Reset your password for ${brandLink}</h2>
           <p style="margin:0 0 20px; color:#a1a1aa; font-size:14px;">Hi ${safeName}, click the button below to choose a new password for your account:</p>
           <div style="text-align:center; margin:20px 0;">
-            <a href="${safeHref}" style="display:inline-block; background:#3b82f6; color:#ffffff; text-decoration:none; font-weight:700; font-size:15px; padding:12px 24px; border-radius:10px;">Reset Password</a>
+            <a href="${htmlHref}" style="display:inline-block; background:#3b82f6; color:#ffffff; text-decoration:none; font-weight:700; font-size:15px; padding:12px 24px; border-radius:10px;">Reset Password</a>
           </div>
-          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">Or copy this link: <a href="${safeHref}" style="color:#93c5fd; word-break:break-all;">${safeHref}</a></p>
+          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">Or open this link: <a href="${htmlHref}" style="color:#93c5fd; word-break:break-all;">${htmlHref}</a></p>
           <p style="margin:12px 0 0; color:#71717a; font-size:12px;">This link expires in 15 minutes and works only once. If you didn't request this, you can safely ignore this email.</p>
         </div>
       `;
   await sendEmail({
     email,
     name,
-    subject: "Reset your skience.io password",
+    subject: "Reset your password for skience.io",
     html,
   });
 }
@@ -405,7 +408,7 @@ async function handleRequest(req, res) {
       }
       return res.status(200).json({
         success: true,
-        message: "If an account exists for that email, a password reset link has been sent.",
+        message: "Please check your inbox for your password reset link.",
       });
     }
 
