@@ -4,25 +4,26 @@ const { verifySessionToken, readSupaDoc, writeSupaDoc } = require("./auth.js");
 
 function sanitizeTrack(t) {
   if (!t || !t.title) return null;
-  return {
+  const out = {
     id: String(t.id || `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
     source: String(t.source || "deezer"),
     title: String(t.title).slice(0, 180),
     artist: String(t.artist || "Unknown").slice(0, 140),
-    album: String(t.album || "").slice(0, 160),
-    cover: String(t.cover || "").slice(0, 500),
     duration: Number(t.duration) || 0,
     explicit: Boolean(t.explicit),
     streamType: t.streamType === "mp3" ? "mp3" : "youtube",
-    streamUrl: t.streamUrl ? String(t.streamUrl).slice(0, 500) : "",
-    videoId: t.videoId ? String(t.videoId).slice(0, 32) : "",
-    previewUrl: t.previewUrl ? String(t.previewUrl).slice(0, 500) : "",
   };
+  if (t.album) out.album = String(t.album).slice(0, 160);
+  if (t.cover) out.cover = String(t.cover).slice(0, 500);
+  if (t.streamUrl) out.streamUrl = String(t.streamUrl).slice(0, 500);
+  if (t.videoId) out.videoId = String(t.videoId).slice(0, 32);
+  if (t.previewUrl) out.previewUrl = String(t.previewUrl).slice(0, 500);
+  return out;
 }
 
 function sanitizePlaylist(p) {
   if (!p || !p.name) return null;
-  const tracks = Array.isArray(p.tracks) ? p.tracks.map(sanitizeTrack).filter(Boolean).slice(0, 200) : [];
+  const tracks = Array.isArray(p.tracks) ? p.tracks.map(sanitizeTrack).filter(Boolean) : [];
   return {
     id: String(p.id || `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
     name: String(p.name).trim().slice(0, 100),

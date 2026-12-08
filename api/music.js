@@ -663,37 +663,43 @@ function pickTidalArtworkUrl(artNode) {
   return (medium || files[Math.min(1, files.length - 1)] || files[0])?.href || "";
 }
 
-async function importTidalPlaylistV2(uuid) {
+async function importTidalPlaylistV2(uuid, cursor = "") {
   const token = await getTidalToken();
   const headers = { Authorization: `Bearer ${token}`, accept: "application/vnd.api+json" };
   const startedAt = Date.now();
-  const first = await fetchJson(
-    `https://openapi.tidal.com/v2/playlists/${encodeURIComponent(uuid)}?countryCode=US&include=items,items.artists,items.albums,items.albums.coverArt,coverArt`,
-    { headers },
-    5500,
-  );
-
   const includedMap = new Map();
   const ingestIncluded = (list) => {
     for (const obj of list || []) {
       if (obj?.type && obj?.id) includedMap.set(`${obj.type}:${obj.id}`, obj);
     }
   };
-  ingestIncluded(first?.included);
 
-  const plAttr = first?.data?.attributes || {};
-  const plArtRef = first?.data?.relationships?.coverArt?.data?.[0];
-  const plCover = plArtRef ? pickTidalArtworkUrl(includedMap.get(`${plArtRef.type}:${plArtRef.id}`)) : "";
-
+  let plAttr = {};
+  let plCover = "";
   const itemRefs = [];
-  if (Array.isArray(first?.data?.relationships?.items?.data)) {
-    itemRefs.push(...first.data.relationships.items.data);
-  }
-  let nextPath = first?.data?.relationships?.items?.links?.next || "";
-  let pages = 0;
+  let nextPath = "";
 
-  while (nextPath && itemRefs.length < 200 && pages < 10 && Date.now() - startedAt < 6500) {
-    pages++;
+  if (cursor && cursor.startsWith("tidalv2:")) {
+    nextPath = cursor.slice(8);
+  } else {
+    const first = await fetchJson(
+      `https://openapi.tidal.com/v2/playlists/${encodeURIComponent(uuid)}?countryCode=US&include=items,items.artists,items.albums,items.albums.coverArt,coverArt`,
+      { headers },
+      5500,
+    );
+    ingestIncluded(first?.included);
+    plAttr = first?.data?.attributes || {};
+    const plArtRef = first?.data?.relationships?.coverArt?.data?.[0];
+    plCover = plArtRef ? pickTidalArtworkUrl(includedMap.get(`${plArtRef.type}:${plArtRef.id}`)) : "";
+    if (Array.isArray(first?.data?.relationships?.items?.data)) {
+      itemRefs.push(...first.data.relationships.items.data);
+    }
+    nextPath = first?.data?.relationships?.items?.links?.next || "";
+  }
+
+  const seenCursors = new Set();
+  while (nextPath && !seenCursors.has(nextPath) && Date.now() - startedAt < 5500) {
+    seenCursors.add(nextPath);
     const nextUrl = nextPath.startsWith("http")
       ? nextPath
       : `https://openapi.tidal.com/v2${nextPath.startsWith("/") ? "" : "/"}${nextPath}`;
@@ -743,6 +749,7 @@ async function importTidalPlaylistV2(uuid) {
     name: plAttr.name || "Tidal Playlist",
     cover: plCover || tracks[0]?.cover || "",
     tracks,
+    nextCursor: nextPath && !seenCursors.has(nextPath) ? `tidalv2:${nextPath}` : "",
   };
 }
 
@@ -864,7 +871,26 @@ async function importSpotifyPlaylist(rawInput) {
   };
 }
 
-async function handleImportPlaylist(rawUrl) {
+function findYtmContinuation(node) {
+  if (!node || typeof node !== "object") return "";
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findYtmContinuation(item);
+      if (hit) return hit;
+    }
+    return "";
+  }
+  if (typeof node.nextContinuationData?.continuation === "string") return node.nextContinuationData.continuation;
+  if (typeof node.continuationCommand?.token === "string") return node.continuationCommand.token;
+  if (typeof node.continuation === "string" && node.continuation.length > 16) return node.continuation;
+  for (const v of Object.values(node)) {
+    const hit = findYtmContinuation(v);
+    if (hit) return hit;
+  }
+  return "";
+}
+
+async function handleImportPlaylist(rawUrl, cursor = "") {
   const input = String(rawUrl || "").trim();
   if (!input) throw makeApiError("Paste a YouTube Music, Tidal, or Spotify playlist URL.", 400);
 
@@ -872,15 +898,15 @@ async function handleImportPlaylist(rawUrl) {
   const spotifyResult = await importSpotifyPlaylist(input);
   if (spotifyResult) return spotifyResult;
 
-  // 2. Tidal playlist URL / URI (supports both user/public v2 playlists & legacy v1 playlists)
+  // 2. Tidal playlist URL / URI (supports 1 to unlimited tracks via continuation cursor)
   const tidalMatch =
     input.match(/(?:listen\.)?tidal\.com\/(?:browse\/)?playlist\/([a-f0-9-]{16,})/i) ||
     input.match(/tidal:playlist:([a-f0-9-]{16,})/i);
   if (tidalMatch) {
     const uuid = tidalMatch[1];
     try {
-      const v2 = await importTidalPlaylistV2(uuid);
-      if (v2.tracks.length) {
+      const v2 = await importTidalPlaylistV2(uuid, cursor);
+      if (v2.tracks.length || v2.nextCursor) {
         return {
           playlist: {
             name: v2.name,
@@ -888,37 +914,53 @@ async function handleImportPlaylist(rawUrl) {
             cover: v2.cover,
             tracks: v2.tracks,
           },
+          nextCursor: v2.nextCursor || "",
         };
       }
     } catch (_) {}
 
-    for (const country of ["US", "GB"]) {
-      try {
-        const [plMeta, plItems] = await Promise.all([
-          tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}`, { countryCode: country }),
-          tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}/items`, { countryCode: country, limit: 100 }),
-        ]);
-        const plCover = tidalCoverUrl(plMeta?.squareImage || plMeta?.image, 640);
-        const tracks = (plItems?.items || [])
-          .map((entry) => entry?.item || entry)
-          .map(normalizeTidalTrack)
-          .filter(Boolean);
-        if (tracks.length) {
-          return {
-            playlist: {
-              name: plMeta?.title || "Tidal Playlist",
-              source: "tidal",
-              cover: plCover || tracks[0]?.cover || "",
-              tracks,
-            },
-          };
-        }
-      } catch (_) {}
+    if (!cursor) {
+      for (const country of ["US", "GB"]) {
+        try {
+          const startedAt = Date.now();
+          const plMeta = await tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}`, { countryCode: country });
+          const plCover = tidalCoverUrl(plMeta?.squareImage || plMeta?.image, 640);
+          const allV1 = [];
+          let offset = 0;
+          let total = 100;
+          while (offset < total && Date.now() - startedAt < 5500) {
+            const page = await tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}/items`, {
+              countryCode: country,
+              limit: 100,
+              offset,
+            });
+            total = Number(page?.totalNumberOfItems) || offset;
+            const items = (page?.items || [])
+              .map((entry) => entry?.item || entry)
+              .map(normalizeTidalTrack)
+              .filter(Boolean);
+            allV1.push(...items);
+            if (!items.length || items.length < 100) break;
+            offset += 100;
+          }
+          if (allV1.length) {
+            return {
+              playlist: {
+                name: plMeta?.title || "Tidal Playlist",
+                source: "tidal",
+                cover: plCover || allV1[0]?.cover || "",
+                tracks: allV1,
+              },
+              nextCursor: "",
+            };
+          }
+        } catch (_) {}
+      }
     }
     throw makeApiError("Tidal playlist not found or set to Private. Make sure the playlist is Public.", 404);
   }
 
-  // 3. YouTube Music / YouTube playlist URL (or raw PL/OLAK list id)
+  // 3. YouTube Music / YouTube playlist URL (supports 1 to unlimited tracks via continuation cursor)
   let listId = "";
   try {
     const u = new URL(input.startsWith("http") ? input : `https://${input}`);
@@ -932,35 +974,64 @@ async function handleImportPlaylist(rawUrl) {
     const browseId = listId.startsWith("VL") ? listId : `VL${listId}`;
     let name = "";
     let cover = "";
-    let tracks = [];
+    const tracks = [];
+    const seenCont = new Set();
+    let contToken = cursor && cursor.startsWith("ytm:") ? cursor.slice(4) : "";
+    const startedAt = Date.now();
+    const ytmHeaders = {
+      "Content-Type": "application/json",
+      "X-Youtube-Client-Name": "67",
+      "X-Youtube-Client-Version": "1.20260927.17.00",
+      Origin: YTM_BASE,
+    };
+    const ytmCtx = { context: { client: { clientName: "WEB_REMIX", clientVersion: "1.20260927.17.00" } } };
 
     try {
-      const ytm = await fetchJson(
-        `${YTM_BASE}/youtubei/v1/browse?prettyPrint=false`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Youtube-Client-Name": "67",
-            "X-Youtube-Client-Version": "1.20260927.17.00",
-            Origin: YTM_BASE,
-          },
-          body: JSON.stringify({
-            context: { client: { clientName: "WEB_REMIX", clientVersion: "1.20260927.17.00" } },
-            browseId,
-          }),
-        },
-        7000,
-      );
-      const headerNode =
-        ytm?.header?.musicResponsiveHeaderRenderer ||
-        ytm?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer;
-      name = (headerNode?.title?.runs || []).map((r) => r.text).join("").trim();
-      cover = headerNode?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.at(-1)?.url || "";
-      tracks = collectYtmPlaylistTracks(ytm);
-    } catch (_) {}
+      let data;
+      if (contToken) {
+        seenCont.add(contToken);
+        data = await fetchJson(
+          `${YTM_BASE}/youtubei/v1/browse?prettyPrint=false&continuation=${encodeURIComponent(contToken)}`,
+          { method: "POST", headers: ytmHeaders, body: JSON.stringify(ytmCtx) },
+          6000,
+        );
+      } else {
+        data = await fetchJson(
+          `${YTM_BASE}/youtubei/v1/browse?prettyPrint=false`,
+          { method: "POST", headers: ytmHeaders, body: JSON.stringify({ ...ytmCtx, browseId }) },
+          6500,
+        );
+        const headerNode =
+          data?.header?.musicResponsiveHeaderRenderer ||
+          data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer;
+        name = (headerNode?.title?.runs || []).map((r) => r.text).join("").trim();
+        cover = headerNode?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.at(-1)?.url || "";
+      }
 
-    if (tracks.length === 0) {
+      if (data) {
+        tracks.push(...collectYtmPlaylistTracks(data));
+        contToken = findYtmContinuation(data);
+        while (contToken && !seenCont.has(contToken) && Date.now() - startedAt < 5500) {
+          seenCont.add(contToken);
+          const nextPage = await fetchJson(
+            `${YTM_BASE}/youtubei/v1/browse?prettyPrint=false&continuation=${encodeURIComponent(contToken)}`,
+            { method: "POST", headers: ytmHeaders, body: JSON.stringify(ytmCtx) },
+            5000,
+          );
+          const pageTracks = collectYtmPlaylistTracks(nextPage);
+          if (!pageTracks.length) {
+            contToken = "";
+            break;
+          }
+          tracks.push(...pageTracks);
+          contToken = findYtmContinuation(nextPage);
+        }
+      }
+    } catch (_) {
+      contToken = "";
+    }
+
+    if (!cursor && tracks.length === 0) {
       const ytHtml = await fetch(`https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`, {
         headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
         signal: AbortSignal.timeout(7000),
@@ -969,11 +1040,13 @@ async function handleImportPlaylist(rawUrl) {
       if (jm) {
         const jd = JSON.parse(jm[1]);
         name = name || jd?.metadata?.playlistMetadataRenderer?.title || "";
-        tracks = collectYtWebPlaylistTracks(jd);
+        tracks.push(...collectYtWebPlaylistTracks(jd));
       }
     }
 
-    if (!tracks.length) throw new Error("Could not read tracks from that YouTube / YouTube Music playlist. Make sure it is Public or Unlisted.");
+    if (!cursor && !tracks.length) {
+      throw makeApiError("Could not read tracks from that YouTube / YouTube Music playlist. Make sure it is Public or Unlisted.", 404);
+    }
     return {
       playlist: {
         name: name || "YouTube Music Playlist",
@@ -981,10 +1054,11 @@ async function handleImportPlaylist(rawUrl) {
         cover: cover || tracks[0]?.cover || "",
         tracks,
       },
+      nextCursor: contToken && !seenCont.has(contToken) ? `ytm:${contToken}` : "",
     };
   }
 
-  throw new Error("Unsupported playlist link. Paste a public Spotify, YouTube Music, or Tidal playlist URL.");
+  throw makeApiError("Unsupported playlist link. Paste a public Spotify, YouTube Music, or Tidal playlist URL.", 400);
 }
 
 module.exports = async (req, res) => {
@@ -1018,7 +1092,7 @@ module.exports = async (req, res) => {
       );
     }
     if (action === "import-playlist") {
-      return res.status(200).json(await handleImportPlaylist(query.url || ""));
+      return res.status(200).json(await handleImportPlaylist(query.url || "", query.cursor || ""));
     }
 
     return res.status(400).json({ error: `Unknown action: ${action}` });

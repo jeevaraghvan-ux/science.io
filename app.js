@@ -15110,17 +15110,26 @@ class SkienceMusicPlayer {
   }
 
   saveSession() {
+    const base = {
+      queueIndex: this.queueIndex,
+      currentTrack: this.currentTrack,
+      volume: this.volume,
+      repeatMode: this.repeatMode,
+      isShuffle: this.isShuffle
+    };
     try {
-      const payload = {
-        queue: this.queue.slice(0, 80),
-        queueIndex: this.queueIndex,
-        currentTrack: this.currentTrack,
-        volume: this.volume,
-        repeatMode: this.repeatMode,
-        isShuffle: this.isShuffle
-      };
-      localStorage.setItem(this.sessionKey, JSON.stringify(payload));
-    } catch (_) {}
+      localStorage.setItem(this.sessionKey, JSON.stringify({ ...base, queue: this.queue }));
+    } catch (_) {
+      try {
+        const start = Math.max(0, this.queueIndex - 40);
+        const sliced = this.queue.slice(start, start + 250);
+        localStorage.setItem(this.sessionKey, JSON.stringify({
+          ...base,
+          queue: sliced,
+          queueIndex: Math.max(0, this.queueIndex - start)
+        }));
+      } catch (_) {}
+    }
   }
 
   restoreSession() {
@@ -15269,7 +15278,6 @@ class SkienceMusicPlayer {
       this.library.saved.splice(idx, 1);
     } else {
       this.library.saved.unshift(track);
-      this.library.saved = this.library.saved.slice(0, 120);
     }
     this.saveLibraryState();
     this.updateSaveBtn();
@@ -15896,17 +15904,37 @@ class SkienceMusicPlayer {
         statusEl.textContent = "Fetching playlist tracks from source...";
       }
       try {
-        const res = await this.api("import-playlist", { url });
-        const imp = res?.playlist;
-        if (!imp || !Array.isArray(imp.tracks) || !imp.tracks.length) {
+        let cursor = "";
+        let meta = null;
+        const allTracks = [];
+        const seenCursors = new Set();
+        do {
+          if (statusEl) {
+            statusEl.classList.remove("error");
+            statusEl.textContent = allTracks.length
+              ? `Importing... (${allTracks.length} tracks loaded)`
+              : "Fetching playlist tracks from source...";
+          }
+          const res = await this.api("import-playlist", cursor ? { url, cursor } : { url });
+          const imp = res?.playlist;
+          if (!meta && imp) meta = imp;
+          const batch = Array.isArray(imp?.tracks) ? imp.tracks : [];
+          if (batch.length) allTracks.push(...batch);
+          const next = res?.nextCursor || "";
+          if (!next || seenCursors.has(next)) break;
+          seenCursors.add(next);
+          cursor = next;
+        } while (cursor);
+
+        if (!allTracks.length) {
           throw new Error("No tracks found in that playlist.");
         }
-        await auth.createPlaylist(imp.name || "Imported Playlist", null, {
-          source: imp.source || "imported",
-          cover: imp.cover || imp.tracks[0]?.cover || "",
-          tracks: imp.tracks
+        await auth.createPlaylist(meta?.name || "Imported Playlist", null, {
+          source: meta?.source || "imported",
+          cover: meta?.cover || allTracks[0]?.cover || "",
+          tracks: allTracks
         });
-        this._lastImportStatus = `Imported "${imp.name}" (${imp.tracks.length} tracks).`;
+        this._lastImportStatus = `Imported "${meta?.name || "Playlist"}" (${allTracks.length} tracks).`;
         this.renderLibrary();
       } catch (err) {
         if (statusEl) {
