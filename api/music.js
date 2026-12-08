@@ -871,23 +871,64 @@ async function importSpotifyPlaylist(rawInput) {
   };
 }
 
-function findYtmContinuation(node) {
-  if (!node || typeof node !== "object") return "";
+function findFirstNode(node, key) {
+  if (!node || typeof node !== "object") return null;
   if (Array.isArray(node)) {
     for (const item of node) {
-      const hit = findYtmContinuation(item);
+      const hit = findFirstNode(item, key);
       if (hit) return hit;
     }
-    return "";
+    return null;
   }
-  if (typeof node.nextContinuationData?.continuation === "string") return node.nextContinuationData.continuation;
-  if (typeof node.continuationCommand?.token === "string") return node.continuationCommand.token;
-  if (typeof node.continuation === "string" && node.continuation.length > 16) return node.continuation;
+  if (node[key]) return node[key];
   for (const v of Object.values(node)) {
-    const hit = findYtmContinuation(v);
+    const hit = findFirstNode(v, key);
     if (hit) return hit;
   }
+  return null;
+}
+
+function extractShelfContinuation(shelf) {
+  if (!shelf || typeof shelf !== "object") return "";
+  const direct = shelf.continuations?.[0]?.nextContinuationData?.continuation;
+  if (direct) return direct;
+  const items = shelf.contents || shelf.continuationItems || [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const tok = items[i]?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+    if (tok) return tok;
+  }
   return "";
+}
+
+function extractYtmPlaylistPage(data, isContinuation = false) {
+  if (!isContinuation) {
+    const shelf = findFirstNode(data, "musicPlaylistShelfRenderer");
+    if (shelf) {
+      return {
+        tracks: collectYtmPlaylistTracks(shelf.contents || shelf),
+        nextToken: extractShelfContinuation(shelf),
+      };
+    }
+    return { tracks: [], nextToken: "" };
+  }
+
+  const contShelf =
+    data?.continuationContents?.musicPlaylistShelfContinuation ||
+    findFirstNode(data, "musicPlaylistShelfContinuation");
+  if (contShelf) {
+    return {
+      tracks: collectYtmPlaylistTracks(contShelf.contents || contShelf),
+      nextToken: extractShelfContinuation(contShelf),
+    };
+  }
+  const appended = data?.onResponseReceivedActions?.[0]?.appendContinuationItemsAction?.continuationItems;
+  if (Array.isArray(appended)) {
+    return {
+      tracks: collectYtmPlaylistTracks(appended),
+      nextToken: extractShelfContinuation({ contents: appended }),
+    };
+  }
+  return { tracks: [], nextToken: "" };
 }
 
 async function handleImportPlaylist(rawUrl, cursor = "") {
@@ -988,8 +1029,10 @@ async function handleImportPlaylist(rawUrl, cursor = "") {
 
     try {
       let data;
+      let isContPage = false;
       if (contToken) {
         seenCont.add(contToken);
+        isContPage = true;
         data = await fetchJson(
           `${YTM_BASE}/youtubei/v1/browse?prettyPrint=false&continuation=${encodeURIComponent(contToken)}`,
           { method: "POST", headers: ytmHeaders, body: JSON.stringify(ytmCtx) },
@@ -1009,8 +1052,18 @@ async function handleImportPlaylist(rawUrl, cursor = "") {
       }
 
       if (data) {
-        tracks.push(...collectYtmPlaylistTracks(data));
-        contToken = findYtmContinuation(data);
+        const seenVideoIds = new Set();
+        const pushUnique = (list) => {
+          for (const tr of list) {
+            if (tr.videoId && seenVideoIds.has(tr.videoId)) continue;
+            if (tr.videoId) seenVideoIds.add(tr.videoId);
+            tracks.push(tr);
+          }
+        };
+        const firstParsed = extractYtmPlaylistPage(data, isContPage);
+        pushUnique(firstParsed.tracks);
+        contToken = firstParsed.nextToken;
+
         while (contToken && !seenCont.has(contToken) && Date.now() - startedAt < 5500) {
           seenCont.add(contToken);
           const nextPage = await fetchJson(
@@ -1018,13 +1071,18 @@ async function handleImportPlaylist(rawUrl, cursor = "") {
             { method: "POST", headers: ytmHeaders, body: JSON.stringify(ytmCtx) },
             5000,
           );
-          const pageTracks = collectYtmPlaylistTracks(nextPage);
-          if (!pageTracks.length) {
+          const parsed = extractYtmPlaylistPage(nextPage, true);
+          if (!parsed.tracks.length) {
             contToken = "";
             break;
           }
-          tracks.push(...pageTracks);
-          contToken = findYtmContinuation(nextPage);
+          const beforeCount = tracks.length;
+          pushUnique(parsed.tracks);
+          if (tracks.length === beforeCount) {
+            contToken = "";
+            break;
+          }
+          contToken = parsed.nextToken;
         }
       }
     } catch (_) {
