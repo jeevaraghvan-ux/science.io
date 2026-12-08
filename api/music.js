@@ -512,17 +512,128 @@ function scoreYouTubeCandidate(cand, req) {
   return score;
 }
 
+function decodeHtmlEntities(s) {
+  return String(s || "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function stripMovieFromTag(s) {
+  return decodeHtmlEntities(s)
+    .replace(/\s*\((?:from|ost|original\s+motion\s+picture[^)]*|bonus\s+track)\b[^)]*\)/gi, " ")
+    .replace(/\s*-\s*(?:tamil|hindi|telugu|malayalam|kannada)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isStrictAudioMatch(candTitle, candArtists, candDuration, reqTitle, reqArtist, reqDuration) {
+  const ctRaw = decodeHtmlEntities(candTitle).trim();
+  const reqBase = stripMovieFromTag(reqTitle);
+  const candBase = stripMovieFromTag(ctRaw);
+  const reqTokens = normalizeTokens(reqBase);
+  const candTokens = normalizeTokens(candBase);
+  if (!reqTokens.length || !candTokens.length) return false;
+
+  const variantRegex = /\b(slowed|reverb|sped\s*up|nightcore|8d|lofi|432\s*hz|bass\s*boosted|instrumental|karaoke|cover|reaction|type\s+beat|remix|mashup)\b/i;
+  const vMatch = ctRaw.match(variantRegex);
+  if (vMatch && !new RegExp(vMatch[1].replace(/\s+/g, "\\s+"), "i").test(reqTitle)) {
+    return false;
+  }
+
+  const reqCompact = reqTokens.join("");
+  const candCompact = candTokens.join("");
+  const exact = candCompact === reqCompact || candTokens.slice(0, reqTokens.length).join("") === reqCompact;
+  const allMatch = reqTokens.every((t) => candTokens.includes(t)) && candTokens.length <= reqTokens.length + 2;
+  if (!exact && (reqTokens.length === 1 || !allMatch)) return false;
+
+  const primaryArtistRaw = String(reqArtist || "")
+    .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\bwith\b)\s*/i)[0]
+    .trim();
+  const reqArtistTokens = normalizeTokens(primaryArtistRaw);
+  const candArtistTokens = normalizeTokens(decodeHtmlEntities(candArtists));
+  if (reqArtistTokens.length && !reqArtistTokens.every((t) => candArtistTokens.includes(t))) {
+    return false;
+  }
+
+  if (reqDuration > 0 && candDuration > 0) {
+    const diff = Math.abs(reqDuration - candDuration);
+    if (diff > Math.max(30, reqDuration * 0.35)) return false;
+  }
+  return true;
+}
+
+async function findDirectAudioStream(title, artist, duration = 0) {
+  const cleanTitle = stripMovieFromTag(title);
+  const coreTitle = stripSongDecorations(cleanTitle) || cleanTitle;
+  const primaryArtist = String(artist || "")
+    .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\bwith\b)\s*/i)[0]
+    ?.trim() || artist;
+  const query = `${primaryArtist} ${coreTitle}`.trim();
+  if (!query) return "";
+
+  const ua = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" };
+
+  const jioSaavnTry = (async () => {
+    const sRes = await fetch(
+      `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&n=5&q=${encodeURIComponent(query)}`,
+      { headers: ua, signal: AbortSignal.timeout(3500) },
+    );
+    if (!sRes.ok) return "";
+    const data = await sRes.json();
+    const hit = (data?.results || []).find((item) => {
+      if (!item?.encrypted_media_url || !item?.song) return false;
+      const artists = item.primary_artists || item.music || item.singers || "";
+      return isStrictAudioMatch(item.song, artists, Number(item.duration) || 0, cleanTitle, artist, duration);
+    });
+    if (!hit) return "";
+
+    const tokRes = await fetch(
+      `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${encodeURIComponent(hit.encrypted_media_url)}&bitrate=320&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
+      { headers: ua, signal: AbortSignal.timeout(3000) },
+    );
+    if (!tokRes.ok) return "";
+    const tokJson = await tokRes.json();
+    if (!tokJson?.auth_url) return "";
+    const cdn320 = tokJson.auth_url.split("?")[0].replace(/^https?:\/\/[^/]+/, "https://aac.saavncdn.com");
+    const h320 = await fetch(cdn320, { method: "HEAD", headers: ua, signal: AbortSignal.timeout(2500) }).catch(() => null);
+    if (h320?.ok) return cdn320;
+    const cdn160 = cdn320.replace(/_320\.mp4$/i, "_160.mp4");
+    const h160 = await fetch(cdn160, { method: "HEAD", headers: ua, signal: AbortSignal.timeout(2500) }).catch(() => null);
+    return h160?.ok ? cdn160 : "";
+  })().catch(() => "");
+
+  const audiusTry = (async () => {
+    const aRes = await fetch(
+      `${AUDIUS_BASE}/tracks/search?query=${encodeURIComponent(query)}&limit=5&app_name=skience`,
+      { signal: AbortSignal.timeout(3500) },
+    );
+    if (!aRes.ok) return "";
+    const aJson = await aRes.json();
+    const hit = (aJson?.data || []).find((tr) =>
+      tr?.id && tr?.title && isStrictAudioMatch(tr.title, tr.user?.name || "", Number(tr.duration) || 0, cleanTitle, artist, duration),
+    );
+    return hit ? `${AUDIUS_BASE}/tracks/${encodeURIComponent(hit.id)}/stream?app_name=skience` : "";
+  })().catch(() => "");
+
+  const [saavnUrl, audiusUrl] = await Promise.all([jioSaavnTry, audiusTry]);
+  return saavnUrl || audiusUrl || "";
+}
+
 async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
   const cleanTitle = String(title || "").trim();
   const cleanArtist = String(artist || "").trim();
   const coreTitle = stripSongDecorations(cleanTitle) || cleanTitle;
   const primaryArtist = cleanArtist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]?.trim() || cleanArtist;
   const ytmQuery = `${primaryArtist} ${coreTitle}`.trim();
-  if (!ytmQuery) return { youtubeIds: [], x8rrStreamUrl: "" };
+  if (!ytmQuery) return { youtubeIds: [], x8rrStreamUrl: "", directStreamUrl: "" };
 
   const webQuery = `${primaryArtist} - ${coreTitle} official audio`.trim();
 
-  const [ytmRes, webRes] = await Promise.allSettled([
+  const [ytmRes, webRes, directRes] = await Promise.allSettled([
     fetchJson(
       `${YTM_BASE}/youtubei/v1/search?prettyPrint=false`,
       {
@@ -548,6 +659,7 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
       headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
       signal: AbortSignal.timeout(5500),
     }).then((r) => (r.ok ? r.text() : "")),
+    findDirectAudioStream(cleanTitle, cleanArtist, Number(duration) || 0),
   ]);
 
   const rawCandidates = [];
@@ -582,6 +694,7 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
 
   const verified = [...scored.values()].sort((a, b) => b.score - a.score);
   const youtubeIds = verified.slice(0, 6).map((x) => x.videoId);
+  const directStreamUrl = directRes.status === "fulfilled" ? (directRes.value || "") : "";
 
   const x8rrStreamUrl =
     X8RR_MUSIC_BASE && youtubeIds[0]
@@ -592,6 +705,7 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
     youtubeIds,
     matches: verified.slice(0, 6).map((x) => ({ id: x.videoId, title: x.title, artist: x.artist, duration: x.duration })),
     x8rrStreamUrl,
+    directStreamUrl,
   };
 }
 

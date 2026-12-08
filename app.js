@@ -15219,42 +15219,50 @@ class SkienceOfflineVault {
     });
   }
 
-  async downloadPlaylist(pl, onProgress) {
+  async downloadPlaylist(pl, onProgress, resolveStreamFn = null) {
     if (!pl || !pl.id) throw new Error("Invalid playlist.");
-    const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
-    const downloadable = [];
-    const skippedYouTube = [];
+    const tracks = (Array.isArray(pl.tracks) ? pl.tracks : []).filter((t) => t && t.id);
     const savedTracks = [];
+    let skippedYouTubeCount = 0;
+    let processed = 0;
 
-    for (const tr of tracks) {
-      if (!tr?.id) continue;
-      if (this.has(tr.id) || (tr.streamType === "mp3" && tr.streamUrl) || tr.x8rrStreamUrl) {
-        downloadable.push(tr);
-      } else {
-        skippedYouTube.push(tr);
-      }
-    }
-
-    let downloadedCount = 0;
-    for (let i = 0; i < downloadable.length; i++) {
-      const tr = downloadable[i];
-      onProgress?.(i + 1, downloadable.length, tr);
+    const processTrack = async (tr) => {
       if (this.has(tr.id)) {
         savedTracks.push(this.getTrackMeta(tr.id) || tr);
-        downloadedCount++;
-        continue;
+        processed++;
+        onProgress?.(processed, tracks.length, tr);
+        return;
       }
-      try {
-        const meta = await this.saveRemoteTrack(tr, tr.streamUrl || tr.x8rrStreamUrl);
-        savedTracks.push(meta);
-        downloadedCount++;
-      } catch (_) {}
+      let directUrl = tr.streamUrl || tr.x8rrStreamUrl || tr.directStreamUrl || "";
+      if (!directUrl && typeof resolveStreamFn === "function") {
+        try {
+          const resolved = await resolveStreamFn(tr);
+          directUrl = resolved?.x8rrStreamUrl || resolved?.directStreamUrl || "";
+        } catch (_) {}
+      }
+      if (directUrl) {
+        try {
+          const meta = await this.saveRemoteTrack(tr, directUrl);
+          savedTracks.push(meta);
+        } catch (_) {
+          skippedYouTubeCount++;
+        }
+      } else {
+        skippedYouTubeCount++;
+      }
+      processed++;
+      onProgress?.(processed, tracks.length, tr);
+    };
+
+    // Process 4 tracks concurrently so large playlists resolve & download quickly
+    for (let i = 0; i < tracks.length; i += 4) {
+      await Promise.all(tracks.slice(i, i + 4).map(processTrack));
     }
 
     if (!savedTracks.length) {
       return {
         savedCount: 0,
-        skippedYouTubeCount: skippedYouTube.length,
+        skippedYouTubeCount,
         playlistRecord: null
       };
     }
@@ -15266,7 +15274,7 @@ class SkienceOfflineVault {
       cover: pl.cover || savedTracks[0]?.cover || "",
       source: pl.source || "skience",
       tracks: savedTracks,
-      skippedYouTubeCount: skippedYouTube.length,
+      skippedYouTubeCount,
       savedAt: now,
       checkedInAt: now,
       expiresAt: now + this.LEASE_MS
@@ -15274,7 +15282,7 @@ class SkienceOfflineVault {
     await this.putPlaylistRecord(record);
     return {
       savedCount: savedTracks.length,
-      skippedYouTubeCount: skippedYouTube.length,
+      skippedYouTubeCount,
       playlistRecord: record
     };
   }
@@ -16125,7 +16133,7 @@ class SkienceMusicPlayer {
     }
     row.dataset.trackId = track.id;
     const isCachedOffline = this.offlineVault.has(track.id);
-    const canDownloadOffline = isCachedOffline || Boolean((track.streamType === "mp3" && track.streamUrl) || track.x8rrStreamUrl);
+    const canDownloadOffline = track.source !== "local";
     row.innerHTML = `
       <img class="music-track-thumb" src="${escapeHtml(track.cover)}" alt="" loading="lazy" onerror="this.style.opacity='0'" />
       <div class="music-track-info">
@@ -16157,7 +16165,18 @@ class SkienceMusicPlayer {
       dlBtn.textContent = "…";
       dlBtn.disabled = true;
       try {
-        await this.offlineVault.saveRemoteTrack(track, track.streamUrl || track.x8rrStreamUrl);
+        let directUrl = track.streamUrl || track.x8rrStreamUrl || track.directStreamUrl || "";
+        if (!directUrl) {
+          const resolved = await this.resolveTrackCached(track);
+          directUrl = resolved?.x8rrStreamUrl || resolved?.directStreamUrl || "";
+        }
+        if (!directUrl) {
+          dlBtn.textContent = "YT";
+          dlBtn.title = "YouTube stream only (requires Wi-Fi unless stream server is connected)";
+          setTimeout(() => { dlBtn.textContent = "↓"; }, 1400);
+          return;
+        }
+        await this.offlineVault.saveRemoteTrack(track, directUrl);
         this.refreshOfflineRowBadges();
         if (this.currentView === "library") this.renderLibrary();
       } catch (_) {
@@ -16689,14 +16708,18 @@ class SkienceMusicPlayer {
       triggerBtn.classList.add("busy");
     }
     try {
-      const res = await this.offlineVault.downloadPlaylist(pl, (done, total) => {
-        if (triggerBtn) {
-          triggerBtn.textContent = triggerBtn.classList.contains("music-pl-card-dl")
-            ? `${done}/${total}`
-            : `Downloading ${done}/${total}...`;
-        }
-        if (statusEl) statusEl.textContent = `Downloading "${pl.name}" (${done}/${total})...`;
-      });
+      const res = await this.offlineVault.downloadPlaylist(
+        pl,
+        (done, total) => {
+          if (triggerBtn) {
+            triggerBtn.textContent = triggerBtn.classList.contains("music-pl-card-dl")
+              ? `${done}/${total}`
+              : `Downloading ${done}/${total}...`;
+          }
+          if (statusEl) statusEl.textContent = `Resolving & downloading "${pl.name}" (${done}/${total})...`;
+        },
+        (tr) => this.resolveTrackCached({ ...tr, videoId: "" })
+      );
 
       let msg = "";
       if (res.savedCount > 0) {
