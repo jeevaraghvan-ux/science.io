@@ -27,22 +27,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=87.0">
+  <link rel="stylesheet" href="ios27.css?v=88.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
-    // Force unregister service workers & clear stale caches so all devices always load the live version
+    // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations().then(regs => {
-        for (let reg of regs) {
-          reg.unregister();
-        }
-      });
-      if ('caches' in window) {
-        caches.keys().then(keys => {
-          keys.forEach(k => caches.delete(k));
-        });
-      }
+      navigator.serviceWorker.register('./sw.js?v=168').catch(() => {});
     }
   </script>
   <!-- Firebase Official JavaScript Client (Realtime Cloud Firestore Sync) -->
@@ -662,7 +653,9 @@
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="3" x2="3" y2="13"/><line x1="6.5" y1="3" x2="6.5" y2="13"/><line x1="10" y1="3.5" x2="13.5" y2="12.5"/></svg>
               <span>library</span>
             </button>
+            <span class="music-offline-pill hidden" id="music-offline-pill" title="No internet connection — playing saved offline audio">Offline</span>
           </div>
+          <input type="file" id="music-local-import-input" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac" multiple class="hidden" />
 
           <div class="music-nav-right">
             <button type="button" class="music-account-pill" id="music-account-pill" title="Account & playlists">
@@ -1781,6 +1774,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=167.0"></script>
+  <script src="app.js?v=168.0"></script>
 </body>
 </html>

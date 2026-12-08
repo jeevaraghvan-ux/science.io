@@ -1,76 +1,61 @@
-const CACHE_NAME = 'scienceio-cache-v8.1';
+const CACHE_NAME = 'scienceio-cache-v168';
 const urlsToCache = [
   './',
   './index.html',
-  './styles.css?v=8.1',
-  './ios27.css?v=8.1',
-  './app.js?v=8.1',
+  './styles.css',
+  './ios27.css',
+  './app.js',
+  './published_notes.js',
   './manifest.json',
-  './database.json'
+  './logo.svg'
 ];
 
 self.addEventListener('install', event => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => {
-      return cache.addAll(urlsToCache);
-    })
+    caches.open(CACHE_NAME).then(cache => cache.addAll(urlsToCache).catch(() => {}))
   );
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames.filter(name => name !== CACHE_NAME).map(name => caches.delete(name))
-      );
-    }).then(() => self.clients.claim())
+    caches.keys()
+      .then(cacheNames => Promise.all(cacheNames.filter(n => n !== CACHE_NAME).map(n => caches.delete(n))))
+      .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
 
-  // Bypass cache completely for cloud DB, external API calls, and non-GET requests
-  if (url.hostname.includes('extendsclass.com') || url.hostname.includes('restful-api.dev') || url.pathname.startsWith('/api/') || event.request.method !== 'GET') {
-    event.respondWith(fetch(event.request));
+  // Bypass cache for API routes, remote clouds, and non-GET requests
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    event.request.method !== 'GET'
+  ) {
     return;
   }
 
-  // Network-first for HTML, JS, CSS, and navigation so updates are instant with index.html fallback
-  if (event.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('.js') || url.pathname.endsWith('.css') || url.pathname.endsWith('.json')) {
-    event.respondWith(
-      fetch(event.request)
-        .then(response => {
-          if (response && response.status === 200) {
-            const responseToCache = response.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(event.request, responseToCache));
-          }
-          return response;
-        })
-        .catch(() => {
-          return caches.match(event.request).then(cached => {
-            return cached || caches.match('./index.html') || caches.match('./');
-          });
-        })
-    );
-    return;
-  }
-
-  // Cache-first with network fallback for other static assets (fonts, icons)
+  // Network-first with search-ignored offline cache fallback so new deploys update fast and offline visits work
   event.respondWith(
-    caches.match(event.request).then(cachedResponse => {
-      if (cachedResponse) return cachedResponse;
-      return fetch(event.request).then(response => {
-        if (!response || response.status !== 200 || response.type !== 'basic') {
-          return response;
+    fetch(event.request)
+      .then(response => {
+        if (response && response.status === 200) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
         }
-        const responseToCache = response.clone();
-        caches.open(CACHE_NAME).then(cache => {
-          cache.put(event.request, responseToCache);
-        });
         return response;
-      });
-    })
+      })
+      .catch(async () => {
+        const cached = await caches.match(event.request, { ignoreSearch: false })
+          || await caches.match(event.request, { ignoreSearch: true });
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          return (await caches.match('./index.html', { ignoreSearch: true }))
+            || (await caches.match('./', { ignoreSearch: true }));
+        }
+        return new Response('Offline', { status: 503, statusText: 'Offline' });
+      })
   );
 });

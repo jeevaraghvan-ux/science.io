@@ -15029,6 +15029,234 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 
+class SkienceOfflineVault {
+  constructor() {
+    this.dbName = "skience_offline_vault_v1";
+    this.storeName = "tracks";
+    this.dbPromise = null;
+    this.metaMap = new Map();
+    this.activeBlobUrl = "";
+  }
+
+  openDb() {
+    if (this.dbPromise) return this.dbPromise;
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    this.dbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(this.dbName, 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(this.storeName)) {
+            db.createObjectStore(this.storeName, { keyPath: "id" });
+          }
+        };
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return this.dbPromise;
+  }
+
+  async init() {
+    const db = await this.openDb();
+    if (!db) return [];
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, "readonly");
+        const store = tx.objectStore(this.storeName);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          this.metaMap.clear();
+          const rows = Array.isArray(req.result) ? req.result : [];
+          rows.forEach((rec) => {
+            if (!rec?.id) return;
+            const { blob, ...meta } = rec;
+            this.metaMap.set(String(rec.id), meta);
+          });
+          resolve(this.listTracks());
+        };
+        req.onerror = () => resolve([]);
+      } catch (_) {
+        resolve([]);
+      }
+    });
+  }
+
+  has(trackId) {
+    return trackId ? this.metaMap.has(String(trackId)) : false;
+  }
+
+  listTracks() {
+    return [...this.metaMap.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  }
+
+  async putRecord(record) {
+    const db = await this.openDb();
+    if (!db) throw new Error("Offline storage is unavailable in this browser.");
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction(this.storeName, "readwrite");
+        tx.objectStore(this.storeName).put(record);
+        tx.oncomplete = () => {
+          const { blob, ...meta } = record;
+          this.metaMap.set(String(record.id), meta);
+          resolve(meta);
+        };
+        tx.onerror = () => reject(tx.error || new Error("Failed to save offline track."));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  async deleteTrack(trackId) {
+    const key = String(trackId || "");
+    const db = await this.openDb();
+    this.metaMap.delete(key);
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, "readwrite");
+        tx.objectStore(this.storeName).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
+
+  async getObjectUrl(trackId) {
+    const key = String(trackId || "");
+    const db = await this.openDb();
+    if (!db) return "";
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, "readonly");
+        const req = tx.objectStore(this.storeName).get(key);
+        req.onsuccess = () => {
+          const rec = req.result;
+          if (!rec?.blob) return resolve("");
+          if (this.activeBlobUrl) {
+            try { URL.revokeObjectURL(this.activeBlobUrl); } catch (_) {}
+          }
+          this.activeBlobUrl = URL.createObjectURL(rec.blob);
+          resolve(this.activeBlobUrl);
+        };
+        req.onerror = () => resolve("");
+      } catch (_) {
+        resolve("");
+      }
+    });
+  }
+
+  async saveRemoteTrack(track, streamUrl) {
+    const url = streamUrl || track?.streamUrl || track?.x8rrStreamUrl;
+    if (!track?.id || !url) throw new Error("No direct audio stream available for offline download.");
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+    const blob = await res.blob();
+    if (!blob || blob.size < 2048) throw new Error("Downloaded audio was incomplete.");
+
+    let coverData = track.cover || "";
+    if (coverData && coverData.startsWith("http")) {
+      try {
+        const cRes = await fetch(coverData);
+        if (cRes.ok) {
+          const cBlob = await cRes.blob();
+          if (cBlob.size < 350000) {
+            coverData = await new Promise((r) => {
+              const fr = new FileReader();
+              fr.onload = () => r(String(fr.result || coverData));
+              fr.onerror = () => r(coverData);
+              fr.readAsDataURL(cBlob);
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    return this.putRecord({
+      id: String(track.id),
+      title: track.title || "Untitled",
+      artist: track.artist || "Unknown",
+      album: track.album || "Offline Vault",
+      duration: Number(track.duration) || 0,
+      cover: coverData,
+      source: track.source || "offline",
+      streamType: "mp3",
+      explicit: Boolean(track.explicit),
+      mimeType: blob.type || "audio/mpeg",
+      blob,
+      savedAt: Date.now()
+    });
+  }
+
+  parseAudioFilename(name) {
+    const base = String(name || "Track").replace(/\.[^.]+$/, "").replace(/_/g, " ").trim();
+    const parts = base.split(/\s+[-–—]\s+/);
+    if (parts.length >= 2) {
+      return { artist: parts[0].trim(), title: parts.slice(1).join(" - ").trim() };
+    }
+    return { artist: "Local File", title: base || "Untitled Track" };
+  }
+
+  readAudioDuration(file) {
+    return new Promise((resolve) => {
+      try {
+        const probe = new Audio();
+        const url = URL.createObjectURL(file);
+        const timer = setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch (_) {}
+          resolve(0);
+        }, 2500);
+        probe.onloadedmetadata = () => {
+          clearTimeout(timer);
+          const dur = Number.isFinite(probe.duration) ? Math.round(probe.duration) : 0;
+          try { URL.revokeObjectURL(url); } catch (_) {}
+          resolve(dur);
+        };
+        probe.onerror = () => {
+          clearTimeout(timer);
+          try { URL.revokeObjectURL(url); } catch (_) {}
+          resolve(0);
+        };
+        probe.src = url;
+      } catch (_) {
+        resolve(0);
+      }
+    });
+  }
+
+  async importLocalFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.size > 0);
+    const saved = [];
+    for (const f of files) {
+      const { artist, title } = this.parseAudioFilename(f.name);
+      const duration = await this.readAudioDuration(f);
+      const id = `local:${f.name}:${f.size}`;
+      const meta = await this.putRecord({
+        id,
+        title,
+        artist,
+        album: "Local Audio",
+        duration,
+        cover: "",
+        source: "local",
+        streamType: "mp3",
+        explicit: false,
+        mimeType: f.type || "audio/mpeg",
+        blob: f,
+        savedAt: Date.now()
+      });
+      saved.push(meta);
+    }
+    return saved;
+  }
+}
+
 class SkienceMusicPlayer {
   constructor(app) {
     this.app = app;
@@ -15060,6 +15288,8 @@ class SkienceMusicPlayer {
     this._prefetchPromises = new Map();
     this._pickerTrack = null;
     this.sessionKey = "skience_music_session_v1";
+    this.browseCacheKey = "skience_music_browse_cache_v1";
+    this.offlineVault = new SkienceOfflineVault();
     this.library = this.loadLibrary();
   }
 
@@ -15070,8 +15300,30 @@ class SkienceMusicPlayer {
     this.setGreeting();
     this.bindEvents();
     this.bindAudioEvents();
+    this.syncNetworkUi();
+    window.addEventListener("online", () => this.syncNetworkUi());
+    window.addEventListener("offline", () => this.syncNetworkUi());
+    this.offlineVault.init().then(() => {
+      if (this.currentView === "library") this.renderLibrary();
+      this.refreshOfflineRowBadges();
+    });
     this.restoreSession();
     this.loadBrowse();
+  }
+
+  syncNetworkUi() {
+    const pill = document.getElementById("music-offline-pill");
+    if (pill) pill.classList.toggle("hidden", navigator.onLine !== false);
+  }
+
+  refreshOfflineRowBadges() {
+    document.querySelectorAll("#music-player-section .music-track-row .music-dl-btn").forEach((btn) => {
+      const row = btn.closest(".music-track-row");
+      const cached = this.offlineVault.has(row?.dataset?.trackId);
+      btn.classList.toggle("cached", cached);
+      btn.textContent = cached ? "✓" : "↓";
+      btn.title = cached ? "Saved offline (click to remove)" : "Save for offline playback";
+    });
   }
 
   openDrawer() {
@@ -15460,6 +15712,18 @@ class SkienceMusicPlayer {
       if (this.currentTrack) this.openPlaylistPicker(this.currentTrack);
     });
 
+    const localInput = document.getElementById("music-local-import-input");
+    localInput?.addEventListener("change", async () => {
+      if (!localInput.files?.length) return;
+      const imported = await this.offlineVault.importLocalFiles(localInput.files);
+      localInput.value = "";
+      this._lastOfflineStatus = imported.length
+        ? `Imported ${imported.length} audio file${imported.length === 1 ? "" : "s"} for offline playback.`
+        : "No playable audio files selected.";
+      this.refreshOfflineRowBadges();
+      this.renderLibrary();
+    });
+
     const pickerModal = document.getElementById("music-playlist-modal");
     document.getElementById("pl-picker-close")?.addEventListener("click", () => {
       pickerModal?.classList.add("hidden");
@@ -15569,19 +15833,34 @@ class SkienceMusicPlayer {
     try {
       const data = await this.api("browse");
       this.browseData = data;
-      this.renderAlbumShelf(document.getElementById("music-new-releases-shelf"), data.newReleases || []);
-      this.renderTracksGrid(document.getElementById("music-top-hits-grid"), data.topHits || []);
-      const mp3Block = document.getElementById("music-mp3-block");
-      const mp3List = data.freshMp3 || [];
-      if (mp3Block) mp3Block.classList.toggle("hidden", mp3List.length === 0);
-      if (mp3List.length) {
-        this.renderTracksGrid(document.getElementById("music-mp3-grid"), mp3List);
-      }
+      try {
+        localStorage.setItem(this.browseCacheKey, JSON.stringify(data));
+      } catch (_) {}
+      this.renderBrowseData(data);
     } catch (_) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(this.browseCacheKey) || "null");
+        if (cached && typeof cached === "object") {
+          this.browseData = cached;
+          this.renderBrowseData(cached);
+          return;
+        }
+      } catch (_) {}
       const shelf = document.getElementById("music-new-releases-shelf");
       const grid = document.getElementById("music-top-hits-grid");
-      if (shelf) shelf.innerHTML = `<div class="music-loading-msg">Unable to reach catalog right now. Try searching above.</div>`;
+      if (shelf) shelf.innerHTML = `<div class="music-loading-msg">Offline — open Library to play your saved &amp; local offline songs.</div>`;
       if (grid) grid.innerHTML = "";
+    }
+  }
+
+  renderBrowseData(data) {
+    this.renderAlbumShelf(document.getElementById("music-new-releases-shelf"), data.newReleases || []);
+    this.renderTracksGrid(document.getElementById("music-top-hits-grid"), data.topHits || []);
+    const mp3Block = document.getElementById("music-mp3-block");
+    const mp3List = data.freshMp3 || [];
+    if (mp3Block) mp3Block.classList.toggle("hidden", mp3List.length === 0);
+    if (mp3List.length) {
+      this.renderTracksGrid(document.getElementById("music-mp3-grid"), mp3List);
     }
   }
 
@@ -15627,6 +15906,8 @@ class SkienceMusicPlayer {
       row.classList.add("active");
     }
     row.dataset.trackId = track.id;
+    const isCachedOffline = this.offlineVault.has(track.id);
+    const canDownloadOffline = isCachedOffline || Boolean((track.streamType === "mp3" && track.streamUrl) || track.x8rrStreamUrl);
     row.innerHTML = `
       <img class="music-track-thumb" src="${escapeHtml(track.cover)}" alt="" loading="lazy" onerror="this.style.opacity='0'" />
       <div class="music-track-info">
@@ -15638,13 +15919,36 @@ class SkienceMusicPlayer {
         <div class="music-track-artist">${escapeHtml(track.artist)}</div>
       </div>
       <div class="music-track-actions">
+        ${canDownloadOffline ? `<button type="button" class="music-row-icon-btn music-dl-btn ${isCachedOffline ? "cached" : ""}" title="${isCachedOffline ? "Saved offline (click to remove)" : "Save for offline playback"}">${isCachedOffline ? "✓" : "↓"}</button>` : ""}
         <button type="button" class="music-row-icon-btn music-like-btn ${this.isSavedTrack(track) ? "saved" : ""}" title="Like song">${this.isSavedTrack(track) ? "♥" : "♡"}</button>
         <button type="button" class="music-row-icon-btn music-q-btn" title="Add to Up Next queue">+Q</button>
         <button type="button" class="music-row-icon-btn music-pl-btn" title="Add to playlist">+</button>
-        ${typeof options.onRemove === "function" ? `<button type="button" class="music-row-icon-btn music-rm-btn" title="Remove from playlist">&times;</button>` : ""}
+        ${typeof options.onRemove === "function" ? `<button type="button" class="music-row-icon-btn music-rm-btn" title="Remove">&times;</button>` : ""}
       </div>
       <span class="music-track-dur">${this.formatDuration(track.duration)}</span>
     `;
+    const dlBtn = row.querySelector(".music-dl-btn");
+    dlBtn?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (this.offlineVault.has(track.id)) {
+        await this.offlineVault.deleteTrack(track.id);
+        this.refreshOfflineRowBadges();
+        if (this.currentView === "library") this.renderLibrary();
+        return;
+      }
+      dlBtn.textContent = "…";
+      dlBtn.disabled = true;
+      try {
+        await this.offlineVault.saveRemoteTrack(track, track.streamUrl || track.x8rrStreamUrl);
+        this.refreshOfflineRowBadges();
+        if (this.currentView === "library") this.renderLibrary();
+      } catch (_) {
+        dlBtn.textContent = "!";
+        setTimeout(() => { dlBtn.textContent = "↓"; }, 1200);
+      } finally {
+        dlBtn.disabled = false;
+      }
+    });
     row.querySelector(".music-like-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.toggleSaveTrack(track);
@@ -15747,7 +16051,30 @@ class SkienceMusicPlayer {
         body.appendChild(sec);
       }
     } catch (_) {
-      if (body) body.innerHTML = `<div class="music-loading-msg">Search failed. Please try again.</div>`;
+      const needle = query.toLowerCase().trim();
+      const pool = new Map();
+      const addPool = (arr) => (arr || []).forEach((t) => t?.id && !pool.has(String(t.id)) && pool.set(String(t.id), t));
+      addPool(this.offlineVault.listTracks());
+      addPool(this.library.saved);
+      addPool(this.library.recent);
+      addPool(this.browseData?.freshMp3);
+      addPool(this.browseData?.topHits);
+      (this.app?.authManager?.playlists || []).forEach((pl) => addPool(pl.tracks));
+      const matched = [...pool.values()].filter((t) =>
+        `${t.title || ""} ${t.artist || ""} ${t.album || ""}`.toLowerCase().includes(needle)
+      );
+      if (body) {
+        body.innerHTML = "";
+        if (matched.length) {
+          const sec = document.createElement("div");
+          sec.className = "music-section-block";
+          sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">saved / offline matches</h3></div><div class="music-hits-grid"></div>`;
+          this.renderTracksGrid(sec.querySelector(".music-hits-grid"), matched);
+          body.appendChild(sec);
+        } else {
+          body.innerHTML = `<div class="music-loading-msg">${navigator.onLine === false ? "Offline — no saved songs matched that search." : "Search failed. Please try again."}</div>`;
+        }
+      }
     }
   }
 
@@ -15859,8 +16186,47 @@ class SkienceMusicPlayer {
         </form>
         <div class="music-lib-status" id="lib-import-status">${escapeHtml(this._lastImportStatus || "Public playlist links import all tracks cleanly into your library.")}</div>
       </div>
+      <div class="music-lib-panel">
+        <h4>Offline Music Vault</h4>
+        <div class="music-lib-offline-actions">
+          <button type="button" class="music-play-all-btn" id="lib-import-local-btn">+ Import Local MP3 / M4A</button>
+          <button type="button" class="auth-secondary-btn" id="lib-cache-mp3s-btn" style="padding:7px 12px;font-size:0.78rem;">↓ Cache Free MP3s</button>
+        </div>
+        <div class="music-lib-status" id="lib-offline-status">${escapeHtml(this._lastOfflineStatus || `${this.offlineVault.listTracks().length} songs stored offline in your browser.`)}</div>
+      </div>
     `;
     box.appendChild(toolbar);
+
+    toolbar.querySelector("#lib-import-local-btn")?.addEventListener("click", () => {
+      document.getElementById("music-local-import-input")?.click();
+    });
+
+    toolbar.querySelector("#lib-cache-mp3s-btn")?.addEventListener("click", async () => {
+      const btn = toolbar.querySelector("#lib-cache-mp3s-btn");
+      const statusEl = toolbar.querySelector("#lib-offline-status");
+      const candidates = [
+        ...(this.browseData?.freshMp3 || []),
+        ...this.library.saved,
+        ...this.library.recent
+      ].filter((t) => t && (t.streamType === "mp3" && t.streamUrl) && !this.offlineVault.has(t.id));
+      if (!candidates.length) {
+        if (statusEl) statusEl.textContent = "All available direct MP3 tracks are already saved offline.";
+        return;
+      }
+      if (btn) btn.disabled = true;
+      let savedCount = 0;
+      for (const tr of candidates.slice(0, 25)) {
+        if (statusEl) statusEl.textContent = `Downloading offline (${savedCount + 1}/${Math.min(candidates.length, 25)}): ${tr.title}...`;
+        try {
+          await this.offlineVault.saveRemoteTrack(tr, tr.streamUrl);
+          savedCount++;
+        } catch (_) {}
+      }
+      this._lastOfflineStatus = `Saved ${savedCount} MP3 track${savedCount === 1 ? "" : "s"} offline.`;
+      this.refreshOfflineRowBadges();
+      if (btn) btn.disabled = false;
+      this.renderLibrary();
+    });
 
     toolbar.querySelector("#lib-create-pl-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -15978,6 +16344,31 @@ class SkienceMusicPlayer {
       });
       shelf.appendChild(likedCard);
 
+      // Automatic Offline Songs Playlist Card
+      const offlineTracks = this.offlineVault.listTracks();
+      const offlineCard = document.createElement("div");
+      offlineCard.className = "music-album-card";
+      offlineCard.innerHTML = `
+        <div class="music-album-cover-wrap">
+          <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#059669,#0f766e);color:#ffffff;font-size:2.1rem;">↓</div>
+          <button type="button" class="music-album-play-badge" title="Play Offline Songs">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><polygon points="4 2.5 13.5 8 4 13.5"/></svg>
+          </button>
+        </div>
+        <div class="music-album-title">Offline Songs</div>
+        <div class="music-album-sub">${offlineTracks.length} songs</div>
+        <span class="music-pl-source-tag">offline</span>
+      `;
+      offlineCard.addEventListener("click", (e) => {
+        if (e.target.closest(".music-album-play-badge")) {
+          e.stopPropagation();
+          if (offlineTracks.length) this.playFromList(offlineTracks, 0, { allowInitialShuffle: true });
+        } else {
+          this.openOfflinePlaylist();
+        }
+      });
+      shelf.appendChild(offlineCard);
+
       playlists.forEach((pl) => {
         const cover = pl.cover || pl.tracks?.[0]?.cover || "";
         const card = document.createElement("div");
@@ -16036,6 +16427,47 @@ class SkienceMusicPlayer {
       empty.textContent = "Create or import a playlist above, save songs with the heart button, or start listening.";
       box.appendChild(empty);
     }
+  }
+
+  openOfflinePlaylist() {
+    this.navigateTo("detail");
+    const box = document.getElementById("music-detail-content");
+    if (!box) return;
+    const tracks = this.offlineVault.listTracks();
+    box.innerHTML = `
+      <div class="music-detail-hero">
+        <div class="music-detail-cover" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#059669,#0f766e);color:#ffffff;font-size:3rem;">↓</div>
+        <div>
+          <h2 class="music-greeting" style="margin-bottom: 6px;">Offline Songs</h2>
+          <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${tracks.length} songs • Stored in IndexedDB and playable with zero internet</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
+            <button type="button" class="auth-secondary-btn" id="music-offline-add-btn" style="padding:7px 14px;font-size:0.8rem;">+ Import Audio Files</button>
+          </div>
+        </div>
+      </div>
+      <div class="music-detail-list" id="music-detail-tracks"></div>
+    `;
+    const listEl = box.querySelector("#music-detail-tracks");
+    if (!tracks.length) {
+      listEl.innerHTML = `<div class="music-loading-msg">No offline songs yet. Click ↓ on any MP3 track or import .mp3 / .m4a audio files from your device.</div>`;
+    } else {
+      tracks.forEach((t, idx) => {
+        listEl.appendChild(this.buildTrackRow(t, tracks, idx, {
+          onRemove: async (track) => {
+            await this.offlineVault.deleteTrack(track.id);
+            this.refreshOfflineRowBadges();
+            this.openOfflinePlaylist();
+          }
+        }));
+      });
+    }
+    box.querySelector("#music-detail-play-all")?.addEventListener("click", () => {
+      if (tracks.length) this.playFromList(tracks, 0, { allowInitialShuffle: true });
+    });
+    box.querySelector("#music-offline-add-btn")?.addEventListener("click", () => {
+      document.getElementById("music-local-import-input")?.click();
+    });
   }
 
   openLikedPlaylist() {
@@ -16209,6 +16641,28 @@ class SkienceMusicPlayer {
     // Reset current playback targets cleanly
     this.audio.pause();
     this.stopYtPlayer();
+
+    if (this.offlineVault.has(track.id)) {
+      const blobUrl = await this.offlineVault.getObjectUrl(track.id);
+      if (token !== this._playToken || this.currentTrack?.id !== track.id) return;
+      if (blobUrl) {
+        this.mode = "audio";
+        this.updateStageVisibility();
+        this.audio.src = blobUrl;
+        this.audio.currentTime = 0;
+        this.applyVolume();
+        this.audio.play().catch(() => {});
+        return;
+      }
+    }
+
+    if (navigator.onLine === false) {
+      this.mode = "idle";
+      this.updateStageVisibility();
+      const artistEl = document.getElementById("music-np-artist");
+      if (artistEl) artistEl.textContent = `${track.artist || ""} • Offline (save MP3s or import audio files)`;
+      return;
+    }
 
     if (track.streamType === "mp3" && track.streamUrl) {
       this.mode = "audio";
@@ -16617,6 +17071,10 @@ class SkienceAuthManager {
       if (saved && saved.token && saved.user) {
         this.token = saved.token;
         this.user = saved.user;
+        try {
+          const cachedPls = JSON.parse(localStorage.getItem(`skience_playlists_cache_${this.user.uid}`) || "null");
+          if (Array.isArray(cachedPls)) this.playlists = cachedPls;
+        } catch (_) {}
         this.updateAccountBadges();
         const meRes = await fetch("/api/auth?action=me", {
           headers: { Authorization: `Bearer ${this.token}` }
@@ -16997,6 +17455,11 @@ class SkienceAuthManager {
       if (!res.ok) return this.playlists;
       const data = await res.json();
       this.playlists = Array.isArray(data.playlists) ? data.playlists : [];
+      try {
+        if (this.user?.uid) {
+          localStorage.setItem(`skience_playlists_cache_${this.user.uid}`, JSON.stringify(this.playlists));
+        }
+      } catch (_) {}
       if (this.app?.musicPlayer?.currentView === "library") {
         this.app.musicPlayer.renderLibrary();
       }
@@ -17023,6 +17486,11 @@ class SkienceAuthManager {
     }
     if (!res.ok) throw new Error(data.error || "Playlist update failed.");
     this.playlists = Array.isArray(data.playlists) ? data.playlists : [];
+    try {
+      if (this.user?.uid) {
+        localStorage.setItem(`skience_playlists_cache_${this.user.uid}`, JSON.stringify(this.playlists));
+      }
+    } catch (_) {}
     if (this.app?.musicPlayer?.currentView === "library") {
       this.app.musicPlayer.renderLibrary();
     }

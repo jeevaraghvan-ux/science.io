@@ -4726,6 +4726,31 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   color: #ffffff;
 }
 
+.music-offline-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.music-dl-btn.cached {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(74, 222, 128, 0.14);
+}
+
+.music-lib-offline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* Library Account, Playlist Builder & Importer */
 .music-lib-toolbar {
   display: grid;
