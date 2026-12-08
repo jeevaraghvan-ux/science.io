@@ -123,9 +123,52 @@ function verifySessionToken(reqOrToken) {
 }
 
 async function sendVerificationCodeEmail(email, name, code) {
+  const safeName = String(name || "there").replace(/[<>&]/g, "");
+  const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
+          <h2 style="margin:0 0 8px; color:#ffffff;">Verify your skience.io account</h2>
+          <p style="margin:0 0 18px; color:#a1a1aa; font-size:14px;">Hi ${safeName}, enter this 6-digit code to verify your email and unlock playlists &amp; imports:</p>
+          <div style="font-size:32px; font-weight:800; letter-spacing:8px; text-align:center; padding:16px; background:#14151c; border:1px solid rgba(255,255,255,0.14); border-radius:12px; color:#60a5fa;">${code}</div>
+          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">This code expires in 10 minutes.</p>
+        </div>
+      `;
+
+  const brevoKey = process.env.BREVO_API_KEY;
+  if (brevoKey) {
+    const rawSender = process.env.BREVO_SENDER_EMAIL || process.env.AUTH_FROM_EMAIL || "";
+    const angleMatch = rawSender.match(/<([^>]+)>/);
+    const senderEmail = (angleMatch ? angleMatch[1] : rawSender).trim();
+    if (!senderEmail) {
+      const err = new Error("Brevo sender email is not configured. Add BREVO_SENDER_EMAIL in Vercel Environment Variables.");
+      err.statusCode = 503;
+      throw err;
+    }
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": brevoKey,
+        "Content-Type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({
+        sender: { name: "skience.io", email: senderEmail },
+        to: [{ email, name: safeName || email.split("@")[0] }],
+        subject: `Your skience.io verification code: ${code}`,
+        htmlContent: html,
+      }),
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => "");
+      const err = new Error(`Failed to send verification email via Brevo (${res.status}): ${msg.slice(0, 140)}`);
+      err.statusCode = 502;
+      throw err;
+    }
+    return;
+  }
+
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
-    const err = new Error("Email verification sender is not configured yet. Add RESEND_API_KEY in Vercel Environment Variables.");
+    const err = new Error("Email verification sender is not configured yet. Add BREVO_API_KEY (or RESEND_API_KEY) in Vercel Environment Variables.");
     err.statusCode = 503;
     throw err;
   }
@@ -140,14 +183,7 @@ async function sendVerificationCodeEmail(email, name, code) {
       from: fromAddr,
       to: [email],
       subject: `Your skience.io verification code: ${code}`,
-      html: `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
-          <h2 style="margin:0 0 8px; color:#ffffff;">Verify your skience.io account</h2>
-          <p style="margin:0 0 18px; color:#a1a1aa; font-size:14px;">Hi ${String(name || "there").replace(/[<>&]/g, "")}, enter this 6-digit code to verify your email and unlock playlists & imports:</p>
-          <div style="font-size:32px; font-weight:800; letter-spacing:8px; text-align:center; padding:16px; background:#14151c; border:1px solid rgba(255,255,255,0.14); border-radius:12px; color:#60a5fa;">${code}</div>
-          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">This code expires in 10 minutes.</p>
-        </div>
-      `,
+      html,
     }),
   });
   if (!res.ok) {
