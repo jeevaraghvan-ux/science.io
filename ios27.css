@@ -4751,6 +4751,91 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   gap: 8px;
 }
 
+.music-pl-card-dl {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(9, 10, 15, 0.82);
+  color: #e4e4e7;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  z-index: 2;
+}
+
+.music-album-card:hover .music-pl-card-dl,
+.music-pl-card-dl.cached,
+.music-pl-card-dl.busy {
+  opacity: 1;
+}
+
+.music-pl-card-dl:hover {
+  background: rgba(59, 130, 246, 0.9);
+  border-color: rgba(96, 165, 250, 0.9);
+  color: #ffffff;
+}
+
+.music-pl-card-dl.cached {
+  background: rgba(5, 150, 105, 0.9);
+  border-color: rgba(52, 211, 153, 0.85);
+  color: #ffffff;
+}
+
+.music-pl-card-dl.expired {
+  background: rgba(217, 119, 6, 0.92);
+  border-color: rgba(251, 191, 36, 0.85);
+  color: #ffffff;
+}
+
+.music-lease-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  margin-bottom: 20px;
+  font-size: 0.83rem;
+  color: #a7f3d0;
+}
+
+.music-lease-banner.warning {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+}
+
+.music-lease-tag {
+  display: inline-block;
+  margin-top: 3px;
+  margin-left: 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.music-lease-tag.expired {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
 /* Library Account, Playlist Builder & Importer */
 .music-lib-toolbar {
   display: grid;
