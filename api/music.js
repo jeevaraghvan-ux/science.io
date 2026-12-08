@@ -644,72 +644,278 @@ function collectYtWebPlaylistTracks(node, out = []) {
   return out;
 }
 
-async function handleImportPlaylist(rawUrl) {
-  const input = String(rawUrl || "").trim();
-  if (!input) throw new Error("Paste a YouTube Music, Tidal, or Spotify playlist URL.");
+function makeApiError(message, statusCode = 400) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
 
-  // 1. Spotify playlist URL
-  const spMatch = input.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?playlist\/([A-Za-z0-9]+)/i);
-  if (spMatch) {
-    const spId = spMatch[1];
-    const html = await fetch(`https://open.spotify.com/embed/playlist/${encodeURIComponent(spId)}`, {
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
-      signal: AbortSignal.timeout(7000),
-    }).then((r) => {
-      if (!r.ok) throw new Error(`Spotify playlist fetch failed (${r.status})`);
-      return r.text();
-    });
-    const m = html.match(/<script id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s);
-    if (!m) throw new Error("Could not read Spotify playlist tracks. Make sure the playlist is public.");
-    const entity = JSON.parse(m[1])?.props?.pageProps?.state?.data?.entity;
-    const plCover = entity?.coverArt?.sources?.[0]?.url || "";
-    const tracks = (entity?.trackList || [])
-      .filter((t) => t?.title)
-      .map((t, idx) => ({
-        id: `spotify:${t.uid || t.uri || idx}`,
-        source: "spotify",
-        title: t.title,
-        artist: t.subtitle || "Unknown",
-        album: entity?.name || "Spotify Import",
-        cover: plCover,
-        duration: Math.round((Number(t.duration) || 0) / 1000),
-        explicit: Boolean(t.isExplicit),
-        streamType: "youtube",
-        previewUrl: t.audioPreview?.url || "",
-      }));
-    if (!tracks.length) throw new Error("No tracks found in that Spotify playlist.");
-    return {
-      playlist: {
-        name: entity?.name || "Spotify Playlist",
-        source: "spotify",
-        cover: plCover,
-        tracks,
-      },
-    };
+function parseIsoDuration(iso) {
+  const m = String(iso || "").match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!m) return 0;
+  return (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0);
+}
+
+function pickTidalArtworkUrl(artNode) {
+  const files = artNode?.attributes?.files;
+  if (!Array.isArray(files) || !files.length) return "";
+  const medium = files.find((f) => Number(f?.meta?.width) >= 300 && Number(f?.meta?.width) <= 640);
+  return (medium || files[Math.min(1, files.length - 1)] || files[0])?.href || "";
+}
+
+async function importTidalPlaylistV2(uuid) {
+  const token = await getTidalToken();
+  const headers = { Authorization: `Bearer ${token}`, accept: "application/vnd.api+json" };
+  const startedAt = Date.now();
+  const first = await fetchJson(
+    `https://openapi.tidal.com/v2/playlists/${encodeURIComponent(uuid)}?countryCode=US&include=items,items.artists,items.albums,items.albums.coverArt,coverArt`,
+    { headers },
+    5500,
+  );
+
+  const includedMap = new Map();
+  const ingestIncluded = (list) => {
+    for (const obj of list || []) {
+      if (obj?.type && obj?.id) includedMap.set(`${obj.type}:${obj.id}`, obj);
+    }
+  };
+  ingestIncluded(first?.included);
+
+  const plAttr = first?.data?.attributes || {};
+  const plArtRef = first?.data?.relationships?.coverArt?.data?.[0];
+  const plCover = plArtRef ? pickTidalArtworkUrl(includedMap.get(`${plArtRef.type}:${plArtRef.id}`)) : "";
+
+  const itemRefs = [];
+  if (Array.isArray(first?.data?.relationships?.items?.data)) {
+    itemRefs.push(...first.data.relationships.items.data);
+  }
+  let nextPath = first?.data?.relationships?.items?.links?.next || "";
+  let pages = 0;
+
+  while (nextPath && itemRefs.length < 200 && pages < 10 && Date.now() - startedAt < 6500) {
+    pages++;
+    const nextUrl = nextPath.startsWith("http")
+      ? nextPath
+      : `https://openapi.tidal.com/v2${nextPath.startsWith("/") ? "" : "/"}${nextPath}`;
+    const u = new URL(nextUrl);
+    if (!u.searchParams.has("include")) {
+      u.searchParams.set("include", "items,items.artists,items.albums,items.albums.coverArt");
+    }
+    const page = await fetchJson(u.toString(), { headers }, 4500);
+    ingestIncluded(page?.included);
+    if (Array.isArray(page?.data)) itemRefs.push(...page.data);
+    nextPath = page?.links?.next || "";
   }
 
-  // 2. Tidal playlist URL
-  const tidalMatch = input.match(/tidal\.com\/(?:browse\/)?playlist\/([a-f0-9-]{16,})/i);
+  const tracks = [];
+  for (const ref of itemRefs) {
+    if (!ref?.id) continue;
+    const tr = includedMap.get(`${ref.type || "tracks"}:${ref.id}`);
+    const attr = tr?.attributes;
+    if (!attr?.title) continue;
+
+    const artistNames = (tr?.relationships?.artists?.data || [])
+      .map((ar) => includedMap.get(`${ar.type || "artists"}:${ar.id}`)?.attributes?.name)
+      .filter(Boolean);
+    const albRef = tr?.relationships?.albums?.data?.[0];
+    const albObj = albRef ? includedMap.get(`${albRef.type || "albums"}:${albRef.id}`) : null;
+    const albArtRef = albObj?.relationships?.coverArt?.data?.[0];
+    const cover =
+      (albArtRef ? pickTidalArtworkUrl(includedMap.get(`${albArtRef.type}:${albArtRef.id}`)) : "") || plCover;
+
+    tracks.push({
+      id: `tidal:${tr.id}`,
+      rawId: String(tr.id),
+      source: "tidal",
+      title: attr.title + (attr.version && !attr.title.includes(attr.version) ? ` (${attr.version})` : ""),
+      artist: artistNames.join(", ") || "Unknown",
+      album: albObj?.attributes?.title || "",
+      albumId: albObj?.id ? `tidal:${albObj.id}` : "",
+      cover,
+      duration: parseIsoDuration(attr.duration),
+      explicit: Boolean(attr.explicit),
+      streamType: "youtube",
+      previewUrl: "",
+    });
+  }
+
+  return {
+    name: plAttr.name || "Tidal Playlist",
+    cover: plCover || tracks[0]?.cover || "",
+    tracks,
+  };
+}
+
+async function importSpotifyPlaylist(rawInput) {
+  let working = rawInput;
+  if (/https?:\/\/(?:spotify\.link|spotify\.app\.link|spoti\.fi)\//i.test(working)) {
+    try {
+      const redir = await fetch(working, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+        redirect: "follow",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (redir?.url) working = redir.url;
+    } catch (_) {}
+  }
+
+  const spMatch =
+    working.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?(?:user\/[^/]+\/)?playlist\/([A-Za-z0-9]+)/i) ||
+    working.match(/spotify:playlist:([A-Za-z0-9]+)/i);
+  if (!spMatch) return null;
+
+  const spId = spMatch[1];
+  const ua = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" };
+
+  let plName = "Spotify Playlist";
+  let plCover = "";
+  let tracks = [];
+
+  try {
+    const embedRes = await fetch(`https://open.spotify.com/embed/playlist/${encodeURIComponent(spId)}`, {
+      headers: ua,
+      signal: AbortSignal.timeout(7000),
+    });
+    if (embedRes.ok) {
+      const html = await embedRes.text();
+      const m = html.match(/<script id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s);
+      if (m) {
+        const entity = JSON.parse(m[1])?.props?.pageProps?.state?.data?.entity;
+        plName = entity?.name || plName;
+        plCover = entity?.coverArt?.sources?.[0]?.url || "";
+        tracks = (entity?.trackList || [])
+          .filter((t) => t?.title)
+          .map((t, idx) => ({
+            id: `spotify:${t.uid || t.uri || idx}`,
+            source: "spotify",
+            title: t.title,
+            artist: String(t.subtitle || "Unknown").replace(/\u00a0/g, " "),
+            album: plName,
+            cover: plCover,
+            duration: Math.round((Number(t.duration) || 0) / 1000),
+            explicit: Boolean(t.isExplicit),
+            streamType: "youtube",
+            previewUrl: t.audioPreview?.url || "",
+          }));
+      }
+    }
+  } catch (_) {}
+
+  // Fallback for playlists whose /embed/ SSR payload lacks trackList: read public playlist page music:song tags + embed/track
+  if (!tracks.length) {
+    try {
+      const pageRes = await fetch(`https://open.spotify.com/playlist/${encodeURIComponent(spId)}`, {
+        headers: ua,
+        signal: AbortSignal.timeout(6000),
+      });
+      if (pageRes.ok) {
+        const html = await pageRes.text();
+        plName = html.match(/property="og:title"\s+content="([^"]+)"/i)?.[1] || plName;
+        plCover = html.match(/property="og:image"\s+content="([^"]+)"/i)?.[1] || plCover;
+        const songIds = [...html.matchAll(/music:song"\s+content="https:\/\/open\.spotify\.com\/track\/([A-Za-z0-9]+)"/gi)]
+          .map((x) => x[1])
+          .slice(0, 30);
+        if (songIds.length) {
+          const settled = await Promise.allSettled(
+            songIds.map(async (tid, idx) => {
+              const trHtml = await fetch(`https://open.spotify.com/embed/track/${encodeURIComponent(tid)}`, {
+                headers: ua,
+                signal: AbortSignal.timeout(4500),
+              }).then((r) => (r.ok ? r.text() : ""));
+              const tm = trHtml.match(/<script id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s);
+              if (!tm) return null;
+              const ent = JSON.parse(tm[1])?.props?.pageProps?.state?.data?.entity;
+              if (!ent?.name) return null;
+              const artists = (ent.artists || []).map((a) => a.name).filter(Boolean).join(", ") || ent.subtitle || "Unknown";
+              return {
+                id: `spotify:${tid}_${idx}`,
+                source: "spotify",
+                title: ent.name,
+                artist: String(artists).replace(/\u00a0/g, " "),
+                album: plName,
+                cover: ent.visualIdentity?.image?.[0]?.url || plCover,
+                duration: Math.round((Number(ent.duration) || 0) / 1000),
+                explicit: Boolean(ent.isExplicit),
+                streamType: "youtube",
+                previewUrl: ent.audioPreview?.url || "",
+              };
+            }),
+          );
+          tracks = settled.filter((r) => r.status === "fulfilled" && r.value).map((r) => r.value);
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (!tracks.length) {
+    throw makeApiError(
+      "Could not read tracks from that Spotify playlist. Make sure it is a Public playlist (Private playlists and personalized Made For You mixes require Spotify login).",
+      400,
+    );
+  }
+
+  return {
+    playlist: {
+      name: plName,
+      source: "spotify",
+      cover: plCover || tracks[0]?.cover || "",
+      tracks,
+    },
+  };
+}
+
+async function handleImportPlaylist(rawUrl) {
+  const input = String(rawUrl || "").trim();
+  if (!input) throw makeApiError("Paste a YouTube Music, Tidal, or Spotify playlist URL.", 400);
+
+  // 1. Spotify playlist URL / short link / URI
+  const spotifyResult = await importSpotifyPlaylist(input);
+  if (spotifyResult) return spotifyResult;
+
+  // 2. Tidal playlist URL / URI (supports both user/public v2 playlists & legacy v1 playlists)
+  const tidalMatch =
+    input.match(/(?:listen\.)?tidal\.com\/(?:browse\/)?playlist\/([a-f0-9-]{16,})/i) ||
+    input.match(/tidal:playlist:([a-f0-9-]{16,})/i);
   if (tidalMatch) {
     const uuid = tidalMatch[1];
-    const [plMeta, plItems] = await Promise.all([
-      tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}`),
-      tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}/items`, { limit: 100 }),
-    ]);
-    const plCover = tidalCoverUrl(plMeta?.squareImage || plMeta?.image, 640);
-    const tracks = (plItems?.items || [])
-      .map((entry) => entry?.item || entry)
-      .map(normalizeTidalTrack)
-      .filter(Boolean);
-    if (!tracks.length) throw new Error("No tracks found in that Tidal playlist.");
-    return {
-      playlist: {
-        name: plMeta?.title || "Tidal Playlist",
-        source: "tidal",
-        cover: plCover || tracks[0]?.cover || "",
-        tracks,
-      },
-    };
+    try {
+      const v2 = await importTidalPlaylistV2(uuid);
+      if (v2.tracks.length) {
+        return {
+          playlist: {
+            name: v2.name,
+            source: "tidal",
+            cover: v2.cover,
+            tracks: v2.tracks,
+          },
+        };
+      }
+    } catch (_) {}
+
+    for (const country of ["US", "GB"]) {
+      try {
+        const [plMeta, plItems] = await Promise.all([
+          tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}`, { countryCode: country }),
+          tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}/items`, { countryCode: country, limit: 100 }),
+        ]);
+        const plCover = tidalCoverUrl(plMeta?.squareImage || plMeta?.image, 640);
+        const tracks = (plItems?.items || [])
+          .map((entry) => entry?.item || entry)
+          .map(normalizeTidalTrack)
+          .filter(Boolean);
+        if (tracks.length) {
+          return {
+            playlist: {
+              name: plMeta?.title || "Tidal Playlist",
+              source: "tidal",
+              cover: plCover || tracks[0]?.cover || "",
+              tracks,
+            },
+          };
+        }
+      } catch (_) {}
+    }
+    throw makeApiError("Tidal playlist not found or set to Private. Make sure the playlist is Public.", 404);
   }
 
   // 3. YouTube Music / YouTube playlist URL (or raw PL/OLAK list id)
@@ -817,6 +1023,7 @@ module.exports = async (req, res) => {
 
     return res.status(400).json({ error: `Unknown action: ${action}` });
   } catch (err) {
-    return res.status(500).json({ error: err?.message || "Music API error" });
+    const status = Number(err?.statusCode) || 500;
+    return res.status(status).json({ error: err?.message || "Music API error" });
   }
 };

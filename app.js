@@ -15301,7 +15301,14 @@ class SkienceMusicPlayer {
       if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
     });
     const res = await fetch(u.toString());
-    if (!res.ok) throw new Error(`Music API HTTP ${res.status}`);
+    if (!res.ok) {
+      let msg = `Music API HTTP ${res.status}`;
+      try {
+        const errBody = await res.json();
+        if (errBody?.error) msg = errBody.error;
+      } catch (_) {}
+      throw new Error(msg);
+    }
     return res.json();
   }
 
@@ -15842,7 +15849,7 @@ class SkienceMusicPlayer {
           <input type="url" id="lib-import-url" class="music-lib-input" placeholder="Paste YTM, Tidal, or Spotify playlist URL..." required />
           <button type="submit" class="music-play-all-btn" id="lib-import-btn">Import</button>
         </form>
-        <div class="music-lib-status" id="lib-import-status">Public playlist links import all tracks cleanly into your library.</div>
+        <div class="music-lib-status" id="lib-import-status">${escapeHtml(this._lastImportStatus || "Public playlist links import all tracks cleanly into your library.")}</div>
       </div>
     `;
     box.appendChild(toolbar);
@@ -15899,11 +15906,8 @@ class SkienceMusicPlayer {
           cover: imp.cover || imp.tracks[0]?.cover || "",
           tracks: imp.tracks
         });
-        if (urlInput) urlInput.value = "";
-        if (statusEl) {
-          statusEl.classList.remove("error");
-          statusEl.textContent = `Imported "${imp.name}" (${imp.tracks.length} tracks).`;
-        }
+        this._lastImportStatus = `Imported "${imp.name}" (${imp.tracks.length} tracks).`;
+        this.renderLibrary();
       } catch (err) {
         if (statusEl) {
           statusEl.classList.add("error");
