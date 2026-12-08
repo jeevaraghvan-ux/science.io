@@ -15269,10 +15269,15 @@ class SkienceMusicPlayer {
       this.library.saved.splice(idx, 1);
     } else {
       this.library.saved.unshift(track);
-      this.library.saved = this.library.saved.slice(0, 60);
+      this.library.saved = this.library.saved.slice(0, 120);
     }
     this.saveLibraryState();
     this.updateSaveBtn();
+    const isNowSaved = this.isSavedTrack(track);
+    document.querySelectorAll(`#music-player-section .music-track-row[data-track-id="${CSS.escape(String(track.id))}"] .music-like-btn`).forEach((btn) => {
+      btn.classList.toggle("saved", isNowSaved);
+      btn.textContent = isNowSaved ? "♥" : "♡";
+    });
     if (this.currentView === "library") this.renderLibrary();
   }
 
@@ -15618,12 +15623,17 @@ class SkienceMusicPlayer {
         <div class="music-track-artist">${escapeHtml(track.artist)}</div>
       </div>
       <div class="music-track-actions">
+        <button type="button" class="music-row-icon-btn music-like-btn ${this.isSavedTrack(track) ? "saved" : ""}" title="Like song">${this.isSavedTrack(track) ? "♥" : "♡"}</button>
         <button type="button" class="music-row-icon-btn music-q-btn" title="Add to Up Next queue">+Q</button>
         <button type="button" class="music-row-icon-btn music-pl-btn" title="Add to playlist">+</button>
         ${typeof options.onRemove === "function" ? `<button type="button" class="music-row-icon-btn music-rm-btn" title="Remove from playlist">&times;</button>` : ""}
       </div>
       <span class="music-track-dur">${this.formatDuration(track.duration)}</span>
     `;
+    row.querySelector(".music-like-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleSaveTrack(track);
+    });
     const qBtn = row.querySelector(".music-q-btn");
     qBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -15904,12 +15914,38 @@ class SkienceMusicPlayer {
       }
     });
 
-    // User Playlists Shelf
-    if (playlists.length) {
+    // User Playlists Shelf (always includes automatic Liked Songs playlist)
+    {
       const plSec = document.createElement("div");
       plSec.className = "music-section-block";
       plSec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">your playlists</h3></div><div class="music-albums-shelf" id="music-lib-playlists-shelf"></div>`;
       const shelf = plSec.querySelector("#music-lib-playlists-shelf");
+
+      // Automatic Liked Songs Playlist Card
+      const likedTracks = this.library.saved || [];
+      const likedCard = document.createElement("div");
+      likedCard.className = "music-album-card";
+      likedCard.innerHTML = `
+        <div class="music-album-cover-wrap">
+          <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#4f46e5,#ec4899);color:#ffffff;font-size:2.2rem;">♥</div>
+          <button type="button" class="music-album-play-badge" title="Play Liked Songs">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><polygon points="4 2.5 13.5 8 4 13.5"/></svg>
+          </button>
+        </div>
+        <div class="music-album-title">Liked Songs</div>
+        <div class="music-album-sub">${likedTracks.length} songs</div>
+        <span class="music-pl-source-tag">auto</span>
+      `;
+      likedCard.addEventListener("click", (e) => {
+        if (e.target.closest(".music-album-play-badge")) {
+          e.stopPropagation();
+          if (likedTracks.length) this.playFromList(likedTracks, 0, { allowInitialShuffle: true });
+        } else {
+          this.openLikedPlaylist();
+        }
+      });
+      shelf.appendChild(likedCard);
+
       playlists.forEach((pl) => {
         const cover = pl.cover || pl.tracks?.[0]?.cover || "";
         const card = document.createElement("div");
@@ -15917,6 +15953,7 @@ class SkienceMusicPlayer {
         card.innerHTML = `
           <div class="music-album-cover-wrap">
             ${cover ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(pl.name)}" loading="lazy" onerror="this.style.opacity='0'" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e293b,#0f172a);color:#93c5fd;font-size:2rem;font-weight:800;">♪</div>`}
+            <button type="button" class="music-pl-card-del" title="Delete playlist">&times;</button>
             <button type="button" class="music-album-play-badge" title="Play playlist">
               <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><polygon points="4 2.5 13.5 8 4 13.5"/></svg>
             </button>
@@ -15925,7 +15962,12 @@ class SkienceMusicPlayer {
           <div class="music-album-sub">${(pl.tracks || []).length} songs</div>
           ${pl.source && pl.source !== "skience" ? `<span class="music-pl-source-tag">${escapeHtml(pl.source)}</span>` : ""}
         `;
-        card.addEventListener("click", (e) => {
+        card.addEventListener("click", async (e) => {
+          if (e.target.closest(".music-pl-card-del")) {
+            e.stopPropagation();
+            await auth?.deletePlaylist(pl.id);
+            return;
+          }
           if (e.target.closest(".music-album-play-badge")) {
             e.stopPropagation();
             if (pl.tracks?.length) this.playFromList(pl.tracks, 0, { allowInitialShuffle: true });
@@ -15962,6 +16004,40 @@ class SkienceMusicPlayer {
       empty.textContent = "Create or import a playlist above, save songs with the heart button, or start listening.";
       box.appendChild(empty);
     }
+  }
+
+  openLikedPlaylist() {
+    this.navigateTo("detail");
+    const box = document.getElementById("music-detail-content");
+    if (!box) return;
+    const tracks = Array.isArray(this.library.saved) ? this.library.saved : [];
+    box.innerHTML = `
+      <div class="music-detail-hero">
+        <div class="music-detail-cover" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#4f46e5,#ec4899);color:#ffffff;font-size:3.2rem;">♥</div>
+        <div>
+          <h2 class="music-greeting" style="margin-bottom: 6px;">Liked Songs</h2>
+          <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${tracks.length} songs • Automatically updated when you like any song</p>
+          <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
+        </div>
+      </div>
+      <div class="music-detail-list" id="music-detail-tracks"></div>
+    `;
+    const listEl = box.querySelector("#music-detail-tracks");
+    if (!tracks.length) {
+      listEl.innerHTML = `<div class="music-loading-msg">No liked songs yet. Click ♡ on any song or ♥ in the player bar to add it here automatically.</div>`;
+    } else {
+      tracks.forEach((t, idx) => {
+        listEl.appendChild(this.buildTrackRow(t, tracks, idx, {
+          onRemove: (track) => {
+            this.toggleSaveTrack(track);
+            this.openLikedPlaylist();
+          }
+        }));
+      });
+    }
+    box.querySelector("#music-detail-play-all")?.addEventListener("click", () => {
+      if (tracks.length) this.playFromList(tracks, 0, { allowInitialShuffle: true });
+    });
   }
 
   openPlaylist(playlistId) {
