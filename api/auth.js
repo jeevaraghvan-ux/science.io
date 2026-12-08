@@ -122,17 +122,8 @@ function verifySessionToken(reqOrToken) {
   }
 }
 
-async function sendVerificationCodeEmail(email, name, code) {
+async function sendEmail({ email, name, subject, html }) {
   const safeName = String(name || "there").replace(/[<>&]/g, "");
-  const html = `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
-          <h2 style="margin:0 0 8px; color:#ffffff;">Verify your skience.io account</h2>
-          <p style="margin:0 0 18px; color:#a1a1aa; font-size:14px;">Hi ${safeName}, enter this 6-digit code to verify your email and unlock playlists &amp; imports:</p>
-          <div style="font-size:32px; font-weight:800; letter-spacing:8px; text-align:center; padding:16px; background:#14151c; border:1px solid rgba(255,255,255,0.14); border-radius:12px; color:#60a5fa;">${code}</div>
-          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">This code expires in 10 minutes.</p>
-        </div>
-      `;
-
   const brevoKey = process.env.BREVO_API_KEY;
   if (brevoKey) {
     const rawSender = process.env.BREVO_SENDER_EMAIL || process.env.AUTH_FROM_EMAIL || "";
@@ -153,13 +144,13 @@ async function sendVerificationCodeEmail(email, name, code) {
       body: JSON.stringify({
         sender: { name: "skience.io", email: senderEmail },
         to: [{ email, name: safeName || email.split("@")[0] }],
-        subject: `Your skience.io verification code: ${code}`,
+        subject,
         htmlContent: html,
       }),
     });
     if (!res.ok) {
       const msg = await res.text().catch(() => "");
-      const err = new Error(`Failed to send verification email via Brevo (${res.status}): ${msg.slice(0, 140)}`);
+      const err = new Error(`Failed to send email via Brevo (${res.status}): ${msg.slice(0, 140)}`);
       err.statusCode = 502;
       throw err;
     }
@@ -168,7 +159,7 @@ async function sendVerificationCodeEmail(email, name, code) {
 
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
-    const err = new Error("Email verification sender is not configured yet. Add BREVO_API_KEY (or RESEND_API_KEY) in Vercel Environment Variables.");
+    const err = new Error("Email sender is not configured yet. Add BREVO_API_KEY (or RESEND_API_KEY) in Vercel Environment Variables.");
     err.statusCode = 503;
     throw err;
   }
@@ -182,16 +173,68 @@ async function sendVerificationCodeEmail(email, name, code) {
     body: JSON.stringify({
       from: fromAddr,
       to: [email],
-      subject: `Your skience.io verification code: ${code}`,
+      subject,
       html,
     }),
   });
   if (!res.ok) {
     const msg = await res.text().catch(() => "");
-    const err = new Error(`Failed to send verification email (${res.status}): ${msg.slice(0, 140)}`);
+    const err = new Error(`Failed to send email (${res.status}): ${msg.slice(0, 140)}`);
     err.statusCode = 502;
     throw err;
   }
+}
+
+async function sendVerificationCodeEmail(email, name, code) {
+  const safeName = String(name || "there").replace(/[<>&]/g, "");
+  const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
+          <h2 style="margin:0 0 8px; color:#ffffff;">Verify your skience.io account</h2>
+          <p style="margin:0 0 18px; color:#a1a1aa; font-size:14px;">Hi ${safeName}, enter this 6-digit code to verify your email and unlock playlists &amp; imports:</p>
+          <div style="font-size:32px; font-weight:800; letter-spacing:8px; text-align:center; padding:16px; background:#14151c; border:1px solid rgba(255,255,255,0.14); border-radius:12px; color:#60a5fa;">${code}</div>
+          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">This code expires in 10 minutes.</p>
+        </div>
+      `;
+  await sendEmail({
+    email,
+    name,
+    subject: `Your skience.io verification code: ${code}`,
+    html,
+  });
+}
+
+function hashResetToken(token, salt) {
+  return crypto.createHash("sha256").update(`${salt}:${token}`).digest("hex");
+}
+
+function getResetBaseUrl(req) {
+  const host = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || "").trim();
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+    return `http://${host}`;
+  }
+  return "https://skienceisthebest.vercel.app";
+}
+
+async function sendPasswordResetEmail(email, name, resetUrl) {
+  const safeName = String(name || "there").replace(/[<>&]/g, "");
+  const safeHref = String(resetUrl || "").replace(/"/g, "&quot;");
+  const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
+          <h2 style="margin:0 0 8px; color:#ffffff;">Reset your skience.io password</h2>
+          <p style="margin:0 0 20px; color:#a1a1aa; font-size:14px;">Hi ${safeName}, click the button below to choose a new password for your account:</p>
+          <div style="text-align:center; margin:20px 0;">
+            <a href="${safeHref}" style="display:inline-block; background:#3b82f6; color:#ffffff; text-decoration:none; font-weight:700; font-size:15px; padding:12px 24px; border-radius:10px;">Reset Password</a>
+          </div>
+          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">Or copy this link: <span style="color:#93c5fd; word-break:break-all;">${safeHref}</span></p>
+          <p style="margin:12px 0 0; color:#71717a; font-size:12px;">This link expires in 15 minutes and works only once. If you didn't request this, you can safely ignore this email.</p>
+        </div>
+      `;
+  await sendEmail({
+    email,
+    name,
+    subject: "Reset your skience.io password",
+    html,
+  });
 }
 
 async function handleRequest(req, res) {
@@ -329,6 +372,86 @@ async function handleRequest(req, res) {
           needsVerification: true,
         });
       }
+
+      const user = { uid: userDoc.uid, email: userDoc.email, name: userDoc.name };
+      return res.status(200).json({ success: true, token: issueSessionToken(user), user });
+    }
+
+    if (act === "forgot-password") {
+      const email = String(body.email || "").toLowerCase().trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: "Enter a valid email address." });
+      }
+      const docId = userDocId(email);
+      const userDoc = await readSupaDoc(docId);
+      if (userDoc) {
+        if (Date.now() - Number(userDoc.resetSentAt || 0) < 25000) {
+          return res.status(429).json({ error: "Wait 25 seconds before requesting another reset link." });
+        }
+        const rawToken = crypto.randomBytes(32).toString("hex");
+        const resetSalt = crypto.randomBytes(8).toString("hex");
+        userDoc.resetTokenSalt = resetSalt;
+        userDoc.resetTokenHash = hashResetToken(rawToken, resetSalt);
+        userDoc.resetExpiresAt = Date.now() + 15 * 60 * 1000;
+        userDoc.resetSentAt = Date.now();
+        userDoc.resetAttempts = 0;
+
+        const resetUrl = `${getResetBaseUrl(req)}/?resetToken=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(email)}`;
+        await sendPasswordResetEmail(email, userDoc.name, resetUrl);
+        await writeSupaDoc(docId, userDoc);
+      }
+      return res.status(200).json({
+        success: true,
+        message: "If an account exists for that email, a password reset link has been sent.",
+      });
+    }
+
+    if (act === "reset-password") {
+      const email = String(body.email || "").toLowerCase().trim();
+      const token = String(body.token || "").trim();
+      const password = String(body.newPassword || body.password || "");
+      if (!email || !/^[a-f0-9]{32,128}$/i.test(token)) {
+        return res.status(400).json({ error: "This reset link is invalid or incomplete." });
+      }
+      if (password.length < 6) {
+        return res.status(400).json({ error: "New password must be at least 6 characters." });
+      }
+
+      const docId = userDocId(email);
+      const userDoc = await readSupaDoc(docId);
+      if (!userDoc || !userDoc.resetTokenHash || !userDoc.resetTokenSalt) {
+        return res.status(400).json({ error: "This reset link has already been used or expired. Request a new one." });
+      }
+      if (Date.now() > Number(userDoc.resetExpiresAt || 0)) {
+        return res.status(400).json({ error: "This reset link expired. Request a new password reset link." });
+      }
+
+      const expected = Buffer.from(String(userDoc.resetTokenHash), "hex");
+      const actual = Buffer.from(hashResetToken(token, userDoc.resetTokenSalt), "hex");
+      if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+        userDoc.resetAttempts = Number(userDoc.resetAttempts || 0) + 1;
+        if (userDoc.resetAttempts >= 5) {
+          delete userDoc.resetTokenHash;
+          delete userDoc.resetTokenSalt;
+          delete userDoc.resetExpiresAt;
+        }
+        await writeSupaDoc(docId, userDoc);
+        return res.status(400).json({ error: "Invalid reset link. Request a new password reset link." });
+      }
+
+      const { salt, hash } = hashPassword(password);
+      userDoc.passwordSalt = salt;
+      userDoc.passwordHash = hash;
+      userDoc.verified = true;
+      userDoc.verifiedAt = userDoc.verifiedAt || new Date().toISOString();
+      delete userDoc.resetTokenHash;
+      delete userDoc.resetTokenSalt;
+      delete userDoc.resetExpiresAt;
+      delete userDoc.resetAttempts;
+      delete userDoc.otpHash;
+      delete userDoc.otpSalt;
+      delete userDoc.otpExpiresAt;
+      await writeSupaDoc(docId, userDoc);
 
       const user = { uid: userDoc.uid, email: userDoc.email, name: userDoc.name };
       return res.status(200).json({ success: true, token: issueSessionToken(user), user });

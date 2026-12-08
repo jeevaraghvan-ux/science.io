@@ -16568,6 +16568,8 @@ class SkienceAuthManager {
     this.user = null;
     this.playlists = [];
     this.pendingEmail = "";
+    this.pendingResetToken = "";
+    this.pendingResetEmail = "";
   }
 
   isSignedIn() {
@@ -16595,6 +16597,25 @@ class SkienceAuthManager {
       }
     } catch (_) {}
     this.updateAccountBadges();
+
+    // Open Set New Password modal automatically when arriving via email reset link
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const resetToken = params.get("resetToken")?.trim() || "";
+      const resetEmail = params.get("email")?.trim().toLowerCase() || "";
+      if (resetToken && resetEmail) {
+        this.pendingResetToken = resetToken;
+        this.pendingResetEmail = resetEmail;
+        params.delete("resetToken");
+        params.delete("email");
+        const qs = params.toString();
+        const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash || ""}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+        if (this.isSignedIn()) this.clearSession();
+        this.openModal("reset", "Enter your new password below.");
+        document.getElementById("auth-reset-password")?.focus();
+      }
+    } catch (_) {}
   }
 
   saveSession(token, user) {
@@ -16653,15 +16674,19 @@ class SkienceAuthManager {
     const fIn = document.getElementById("auth-signin-form");
     const fUp = document.getElementById("auth-signup-form");
     const fVer = document.getElementById("auth-verify-form");
+    const fForgot = document.getElementById("auth-forgot-form");
+    const fReset = document.getElementById("auth-reset-form");
     const prof = document.getElementById("auth-profile-view");
 
-    [fIn, fUp, fVer, prof].forEach((el) => el?.classList.add("hidden"));
+    [fIn, fUp, fVer, fForgot, fReset, prof].forEach((el) => el?.classList.add("hidden"));
 
-    if (this.isSignedIn() && mode !== "verify") {
+    if (this.isSignedIn() && mode !== "verify" && mode !== "reset") {
       mode = "profile";
     }
 
-    if (tabsEl) tabsEl.classList.toggle("hidden", mode === "verify" || mode === "profile");
+    if (tabsEl) {
+      tabsEl.classList.toggle("hidden", ["verify", "profile", "forgot", "reset"].includes(mode));
+    }
     tabIn?.classList.toggle("active", mode === "signin");
     tabUp?.classList.toggle("active", mode === "signup");
 
@@ -16676,6 +16701,14 @@ class SkienceAuthManager {
       const lbl = document.getElementById("auth-verify-email-label");
       if (lbl) lbl.textContent = this.pendingEmail || "";
       fVer?.classList.remove("hidden");
+    } else if (mode === "forgot") {
+      if (titleEl) titleEl.textContent = "Reset password";
+      fForgot?.classList.remove("hidden");
+    } else if (mode === "reset") {
+      if (titleEl) titleEl.textContent = "Choose new password";
+      const lbl = document.getElementById("auth-reset-email-label");
+      if (lbl) lbl.textContent = this.pendingResetEmail || "";
+      fReset?.classList.remove("hidden");
     } else if (mode === "profile") {
       if (titleEl) titleEl.textContent = "Your account";
       const av = document.getElementById("auth-profile-avatar");
@@ -16712,6 +16745,15 @@ class SkienceAuthManager {
     document.getElementById("auth-tab-signin")?.addEventListener("click", () => this.setMode("signin"));
     document.getElementById("auth-tab-signup")?.addEventListener("click", () => this.setMode("signup"));
     document.getElementById("auth-back-signup-btn")?.addEventListener("click", () => this.setMode("signup"));
+    document.getElementById("auth-forgot-link")?.addEventListener("click", () => {
+      const prefill = document.getElementById("auth-signin-email")?.value?.trim() || "";
+      const fEmail = document.getElementById("auth-forgot-email");
+      if (prefill && fEmail) fEmail.value = prefill;
+      this.setMode("forgot");
+      fEmail?.focus();
+    });
+    document.getElementById("auth-forgot-back-btn")?.addEventListener("click", () => this.setMode("signin"));
+    document.getElementById("auth-reset-back-btn")?.addEventListener("click", () => this.setMode("signin"));
 
     document.getElementById("auth-signin-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -16727,7 +16769,7 @@ class SkienceAuthManager {
         });
         const data = await res.json();
         if (!res.ok) {
-          if (data.requiresVerification) {
+          if (data.requiresVerification || data.needsVerification) {
             this.pendingEmail = email.toLowerCase();
             this.setMode("verify", data.error || "Check your email for the 6-digit code.", true);
             return;
@@ -16811,6 +16853,64 @@ class SkienceAuthManager {
         this.showBanner(data.message || `Sent a fresh 6-digit code to ${this.pendingEmail}.`, false);
       } catch (err) {
         this.showBanner(err.message || "Could not resend code.", true);
+      }
+    });
+
+    document.getElementById("auth-forgot-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = document.getElementById("auth-forgot-email")?.value?.trim();
+      const btn = document.getElementById("auth-forgot-submit");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch("/api/auth?action=forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not send reset link.");
+        this.showBanner(data.message || "Check your email for the password reset link.", false);
+      } catch (err) {
+        this.showBanner(err.message || "Could not send reset link.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("auth-reset-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const password = document.getElementById("auth-reset-password")?.value || "";
+      const confirm = document.getElementById("auth-reset-password-confirm")?.value || "";
+      if (password !== confirm) {
+        this.showBanner("Passwords do not match.", true);
+        return;
+      }
+      const btn = document.getElementById("auth-reset-submit");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch("/api/auth?action=reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: this.pendingResetEmail,
+            token: this.pendingResetToken,
+            newPassword: password
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not reset password.");
+        this.pendingResetToken = "";
+        this.pendingResetEmail = "";
+        this.saveSession(data.token, data.user);
+        await this.loadPlaylists();
+        if (this.app?.musicPlayer?.currentView === "library") {
+          this.app.musicPlayer.renderLibrary();
+        }
+        this.setMode("profile", "Password updated! You are signed in.", false);
+      } catch (err) {
+        this.showBanner(err.message || "Password reset failed.", true);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
 

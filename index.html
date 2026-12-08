@@ -1657,7 +1657,34 @@
         <input type="email" id="auth-signin-email" class="auth-input" required placeholder="you@example.com" autocomplete="email" />
         <label class="auth-label" for="auth-signin-password">Password</label>
         <input type="password" id="auth-signin-password" class="auth-input" required placeholder="Your password" autocomplete="current-password" />
+        <div class="auth-verify-actions" style="justify-content: flex-end; margin-top: 2px;">
+          <button type="button" class="auth-link-btn" id="auth-forgot-link">Forgot password?</button>
+        </div>
         <button type="submit" class="auth-submit-btn" id="auth-signin-submit">Sign In</button>
+      </form>
+
+      <!-- FORGOT PASSWORD REQUEST FORM -->
+      <form id="auth-forgot-form" class="auth-form hidden">
+        <p class="auth-verify-note">Enter the email on your account and we'll send you a link to reset your password.</p>
+        <label class="auth-label" for="auth-forgot-email">Email</label>
+        <input type="email" id="auth-forgot-email" class="auth-input" required placeholder="you@example.com" autocomplete="email" />
+        <button type="submit" class="auth-submit-btn" id="auth-forgot-submit">Send Reset Link</button>
+        <div class="auth-verify-actions">
+          <button type="button" class="auth-link-btn" id="auth-forgot-back-btn">Back to Sign In</button>
+        </div>
+      </form>
+
+      <!-- SET NEW PASSWORD FORM (opened from email link) -->
+      <form id="auth-reset-form" class="auth-form hidden">
+        <p class="auth-verify-note">Set a new password for <strong id="auth-reset-email-label"></strong></p>
+        <label class="auth-label" for="auth-reset-password">New Password (6+ characters)</label>
+        <input type="password" id="auth-reset-password" class="auth-input" required minlength="6" placeholder="New password" autocomplete="new-password" />
+        <label class="auth-label" for="auth-reset-password-confirm">Confirm New Password</label>
+        <input type="password" id="auth-reset-password-confirm" class="auth-input" required minlength="6" placeholder="Confirm password" autocomplete="new-password" />
+        <button type="submit" class="auth-submit-btn" id="auth-reset-submit">Update Password &amp; Sign In</button>
+        <div class="auth-verify-actions">
+          <button type="button" class="auth-link-btn" id="auth-reset-back-btn">Back to Sign In</button>
+        </div>
       </form>
 
       <!-- SIGN UP FORM -->
@@ -1729,6 +1756,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=164.0"></script>
+  <script src="app.js?v=165.0"></script>
 </body>
 </html>
