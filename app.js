@@ -16760,6 +16760,18 @@ class SkienceAuthManager {
     document.getElementById("auth-tab-signin")?.addEventListener("click", () => this.setMode("signin"));
     document.getElementById("auth-tab-signup")?.addEventListener("click", () => this.setMode("signup"));
     document.getElementById("auth-back-signup-btn")?.addEventListener("click", () => this.setMode("signup"));
+
+    document.querySelectorAll("#auth-modal .auth-eye-btn[data-toggle-pw]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = document.getElementById(btn.dataset.togglePw);
+        if (!input) return;
+        const nextShow = input.type === "password";
+        input.type = nextShow ? "text" : "password";
+        btn.querySelector(".eye-open")?.classList.toggle("hidden", nextShow);
+        btn.querySelector(".eye-off")?.classList.toggle("hidden", !nextShow);
+        btn.setAttribute("aria-label", nextShow ? "Hide password" : "Show password");
+      });
+    });
     document.getElementById("auth-forgot-link")?.addEventListener("click", () => {
       const prefill = document.getElementById("auth-signin-email")?.value?.trim() || "";
       const fEmail = document.getElementById("auth-forgot-email");

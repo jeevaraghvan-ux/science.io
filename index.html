@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=86.0">
+  <link rel="stylesheet" href="ios27.css?v=87.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -1656,7 +1656,13 @@
         <label class="auth-label" for="auth-signin-email">Email</label>
         <input type="email" id="auth-signin-email" class="auth-input" required placeholder="you@example.com" autocomplete="email" />
         <label class="auth-label" for="auth-signin-password">Password</label>
-        <input type="password" id="auth-signin-password" class="auth-input" required placeholder="Your password" autocomplete="current-password" />
+        <div class="auth-password-wrap">
+          <input type="password" id="auth-signin-password" class="auth-input" required placeholder="Your password" autocomplete="current-password" />
+          <button type="button" class="auth-eye-btn" data-toggle-pw="auth-signin-password" aria-label="Show password" title="Show or hide password">
+            <svg class="eye-open" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 8s2.5-4.4 6.8-4.4S14.8 8 14.8 8s-2.5 4.4-6.8 4.4S1.2 8 1.2 8z"/><circle cx="8" cy="8" r="2"/></svg>
+            <svg class="eye-off hidden" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l12 12"/><path d="M6.6 3.8A6.5 6.5 0 0 1 8 3.6c4.3 0 6.8 4.4 6.8 4.4a12 12 0 0 1-2 2.5"/><path d="M4.1 5.2A12.4 12.4 0 0 0 1.2 8s2.5 4.4 6.8 4.4c1.3 0 2.4-.4 3.4-1"/></svg>
+          </button>
+        </div>
         <div class="auth-verify-actions" style="justify-content: flex-end; margin-top: 2px;">
           <button type="button" class="auth-link-btn" id="auth-forgot-link">Forgot password?</button>
         </div>
@@ -1679,9 +1685,21 @@
       <form id="auth-reset-form" class="auth-form hidden">
         <p class="auth-verify-note">Set a new password for <strong id="auth-reset-email-label"></strong></p>
         <label class="auth-label" for="auth-reset-password">New Password (6+ characters)</label>
-        <input type="password" id="auth-reset-password" class="auth-input" required minlength="6" placeholder="New password" autocomplete="new-password" />
+        <div class="auth-password-wrap">
+          <input type="password" id="auth-reset-password" class="auth-input" required minlength="6" placeholder="New password" autocomplete="new-password" />
+          <button type="button" class="auth-eye-btn" data-toggle-pw="auth-reset-password" aria-label="Show password" title="Show or hide password">
+            <svg class="eye-open" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 8s2.5-4.4 6.8-4.4S14.8 8 14.8 8s-2.5 4.4-6.8 4.4S1.2 8 1.2 8z"/><circle cx="8" cy="8" r="2"/></svg>
+            <svg class="eye-off hidden" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l12 12"/><path d="M6.6 3.8A6.5 6.5 0 0 1 8 3.6c4.3 0 6.8 4.4 6.8 4.4a12 12 0 0 1-2 2.5"/><path d="M4.1 5.2A12.4 12.4 0 0 0 1.2 8s2.5 4.4 6.8 4.4c1.3 0 2.4-.4 3.4-1"/></svg>
+          </button>
+        </div>
         <label class="auth-label" for="auth-reset-password-confirm">Confirm New Password</label>
-        <input type="password" id="auth-reset-password-confirm" class="auth-input" required minlength="6" placeholder="Confirm password" autocomplete="new-password" />
+        <div class="auth-password-wrap">
+          <input type="password" id="auth-reset-password-confirm" class="auth-input" required minlength="6" placeholder="Confirm password" autocomplete="new-password" />
+          <button type="button" class="auth-eye-btn" data-toggle-pw="auth-reset-password-confirm" aria-label="Show password" title="Show or hide password">
+            <svg class="eye-open" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 8s2.5-4.4 6.8-4.4S14.8 8 14.8 8s-2.5 4.4-6.8 4.4S1.2 8 1.2 8z"/><circle cx="8" cy="8" r="2"/></svg>
+            <svg class="eye-off hidden" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l12 12"/><path d="M6.6 3.8A6.5 6.5 0 0 1 8 3.6c4.3 0 6.8 4.4 6.8 4.4a12 12 0 0 1-2 2.5"/><path d="M4.1 5.2A12.4 12.4 0 0 0 1.2 8s2.5 4.4 6.8 4.4c1.3 0 2.4-.4 3.4-1"/></svg>
+          </button>
+        </div>
         <button type="submit" class="auth-submit-btn" id="auth-reset-submit">Update Password &amp; Sign In</button>
         <div class="auth-verify-actions">
           <button type="button" class="auth-link-btn" id="auth-reset-back-btn">Back to Sign In</button>
@@ -1695,7 +1713,13 @@
         <label class="auth-label" for="auth-signup-email">Email</label>
         <input type="email" id="auth-signup-email" class="auth-input" required placeholder="you@example.com" autocomplete="email" />
         <label class="auth-label" for="auth-signup-password">Password (6+ characters)</label>
-        <input type="password" id="auth-signup-password" class="auth-input" required minlength="6" placeholder="Create password" autocomplete="new-password" />
+        <div class="auth-password-wrap">
+          <input type="password" id="auth-signup-password" class="auth-input" required minlength="6" placeholder="Create password" autocomplete="new-password" />
+          <button type="button" class="auth-eye-btn" data-toggle-pw="auth-signup-password" aria-label="Show password" title="Show or hide password">
+            <svg class="eye-open" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 8s2.5-4.4 6.8-4.4S14.8 8 14.8 8s-2.5 4.4-6.8 4.4S1.2 8 1.2 8z"/><circle cx="8" cy="8" r="2"/></svg>
+            <svg class="eye-off hidden" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l12 12"/><path d="M6.6 3.8A6.5 6.5 0 0 1 8 3.6c4.3 0 6.8 4.4 6.8 4.4a12 12 0 0 1-2 2.5"/><path d="M4.1 5.2A12.4 12.4 0 0 0 1.2 8s2.5 4.4 6.8 4.4c1.3 0 2.4-.4 3.4-1"/></svg>
+          </button>
+        </div>
         <button type="submit" class="auth-submit-btn" id="auth-signup-submit">Send 6-Digit Email Code</button>
       </form>
 
@@ -1757,6 +1781,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=166.0"></script>
+  <script src="app.js?v=167.0"></script>
 </body>
 </html>
