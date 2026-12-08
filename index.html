@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=85.0">
+  <link rel="stylesheet" href="ios27.css?v=86.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -335,6 +335,11 @@
 
           <button class="nav-icon-btn nav-rings-btn" id="btn-apple-activity-rings" title="Activity">
             <svg class="icon-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6" stroke="url(#ring-grad-red)" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="8" r="4" stroke="url(#ring-grad-cyan)" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="8" r="2" stroke="url(#ring-grad-gold)" stroke-width="1.6" stroke-linecap="round"/><defs><linearGradient id="ring-grad-red" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#93c5fd"/><stop offset="100%" stop-color="#60a5fa"/></linearGradient><linearGradient id="ring-grad-cyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#2563eb"/></linearGradient><linearGradient id="ring-grad-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#bfdbfe"/><stop offset="100%" stop-color="#3b82f6"/></linearGradient></defs></svg>
+          </button>
+
+          <button class="nav-account-btn" id="nav-btn-account" title="Sign in or manage playlists">
+            <svg class="icon-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.2" r="2.7"/><path d="M2.6 14a5.4 5.4 0 0 1 10.8 0"/></svg>
+            <span id="nav-account-label">Sign in</span>
           </button>
 
           <button class="nav-command-hud-btn" id="btn-command-hud" title="Search">
@@ -659,10 +664,19 @@
             </button>
           </div>
 
-          <div class="music-search-wrap">
-            <svg class="music-search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><line x1="14" y1="14" x2="10.6" y2="10.6"/></svg>
-            <input type="search" id="music-search-input" class="music-search-input" placeholder="songs, albums, artists" autocomplete="off" spellcheck="false" />
-            <button type="button" class="music-search-clear hidden" id="music-search-clear" title="Clear search">&times;</button>
+          <div class="music-nav-right">
+            <button type="button" class="music-account-pill" id="music-account-pill" title="Account & playlists">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.2" r="2.6"/><path d="M2.8 14a5.2 5.2 0 0 1 10.4 0"/></svg>
+              <span id="music-account-label">Sign in</span>
+            </button>
+
+            <div class="music-search-wrap">
+              <svg class="music-search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><line x1="14" y1="14" x2="10.6" y2="10.6"/></svg>
+              <input type="search" id="music-search-input" class="music-search-input" placeholder="songs, albums, artists" autocomplete="off" spellcheck="false" />
+              <button type="button" class="music-search-clear hidden" id="music-search-clear" title="Clear search">&times;</button>
+            </div>
+
+            <button type="button" class="music-drawer-close-btn hidden" id="music-drawer-close" title="Close Music Drawer (Esc)">&times;</button>
           </div>
         </div>
 
@@ -755,6 +769,9 @@
             </div>
             <button type="button" class="music-np-save-btn hidden" id="music-np-save-btn" title="Save to library">
               <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 13.7S2 9.9 2 5.6A3.2 3.2 0 0 1 8 3.8a3.2 3.2 0 0 1 6 1.8c0 4.3-6 8.1-6 8.1z"/></svg>
+            </button>
+            <button type="button" class="music-np-save-btn hidden" id="music-np-add-pl-btn" title="Add to playlist">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
             </button>
           </div>
 
@@ -1616,6 +1633,92 @@
 
   <script src="published_notes.js?v=68.0"></script>
     
+  <!-- SKIENCE ACCOUNT SIGN IN / EMAIL CODE VERIFICATION MODAL -->
+  <div id="auth-modal" class="modal-backdrop hidden" aria-modal="true" role="dialog" style="z-index: 95000;">
+    <div class="auth-card-window">
+      <div class="auth-card-top">
+        <div>
+          <span class="auth-eyebrow">skience account</span>
+          <h3 class="auth-card-title" id="auth-card-title">Welcome back</h3>
+        </div>
+        <button type="button" class="modal-close-btn" id="auth-modal-close" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="auth-mode-tabs" id="auth-mode-tabs">
+        <button type="button" class="auth-mode-btn active" id="auth-tab-signin">Sign In</button>
+        <button type="button" class="auth-mode-btn" id="auth-tab-signup">Create Account</button>
+      </div>
+
+      <div class="auth-status-banner hidden" id="auth-status-banner"></div>
+
+      <!-- SIGN IN FORM -->
+      <form id="auth-signin-form" class="auth-form">
+        <label class="auth-label" for="auth-signin-email">Email</label>
+        <input type="email" id="auth-signin-email" class="auth-input" required placeholder="you@example.com" autocomplete="email" />
+        <label class="auth-label" for="auth-signin-password">Password</label>
+        <input type="password" id="auth-signin-password" class="auth-input" required placeholder="Your password" autocomplete="current-password" />
+        <button type="submit" class="auth-submit-btn" id="auth-signin-submit">Sign In</button>
+      </form>
+
+      <!-- SIGN UP FORM -->
+      <form id="auth-signup-form" class="auth-form hidden">
+        <label class="auth-label" for="auth-signup-name">Display Name</label>
+        <input type="text" id="auth-signup-name" class="auth-input" maxlength="40" placeholder="Your name" />
+        <label class="auth-label" for="auth-signup-email">Email</label>
+        <input type="email" id="auth-signup-email" class="auth-input" required placeholder="you@example.com" autocomplete="email" />
+        <label class="auth-label" for="auth-signup-password">Password (6+ characters)</label>
+        <input type="password" id="auth-signup-password" class="auth-input" required minlength="6" placeholder="Create password" autocomplete="new-password" />
+        <button type="submit" class="auth-submit-btn" id="auth-signup-submit">Send 6-Digit Email Code</button>
+      </form>
+
+      <!-- 6-DIGIT EMAIL CODE VERIFICATION FORM -->
+      <form id="auth-verify-form" class="auth-form hidden">
+        <p class="auth-verify-note">Enter the 6-digit code sent to <strong id="auth-verify-email-label"></strong></p>
+        <label class="auth-label" for="auth-verify-code">6-Digit Verification Code</label>
+        <input type="text" id="auth-verify-code" class="auth-input auth-code-input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" />
+        <button type="submit" class="auth-submit-btn" id="auth-verify-submit">Verify Code &amp; Sign In</button>
+        <div class="auth-verify-actions">
+          <button type="button" class="auth-link-btn" id="auth-resend-btn">Resend code</button>
+          <button type="button" class="auth-link-btn" id="auth-back-signup-btn">Use a different email</button>
+        </div>
+      </form>
+
+      <!-- SIGNED IN PROFILE VIEW -->
+      <div id="auth-profile-view" class="auth-profile-view hidden">
+        <div class="auth-profile-badge">
+          <div class="auth-profile-avatar" id="auth-profile-avatar">S</div>
+          <div>
+            <div class="auth-profile-name" id="auth-profile-name">Listener</div>
+            <div class="auth-profile-email" id="auth-profile-email">you@example.com</div>
+          </div>
+        </div>
+        <p class="auth-verify-note">Signed in. Your custom playlists and imported YouTube Music, Tidal &amp; Spotify playlists sync automatically.</p>
+        <div class="auth-profile-actions">
+          <button type="button" class="auth-submit-btn" id="auth-open-library-btn">Go to My Playlists</button>
+          <button type="button" class="auth-secondary-btn" id="auth-signout-btn">Sign Out</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD TO PLAYLIST PICKER MODAL -->
+  <div id="music-playlist-modal" class="modal-backdrop hidden" aria-modal="true" role="dialog" style="z-index: 95500;">
+    <div class="auth-card-window" style="max-width: 400px;">
+      <div class="auth-card-top">
+        <div>
+          <span class="auth-eyebrow">playlists</span>
+          <h3 class="auth-card-title" id="pl-picker-track-title">Add to Playlist</h3>
+        </div>
+        <button type="button" class="modal-close-btn" id="pl-picker-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="pl-picker-list" id="pl-picker-list"></div>
+      <form id="pl-quick-create-form" class="pl-quick-create-row">
+        <input type="text" id="pl-quick-name" class="auth-input" maxlength="80" placeholder="New playlist name..." required />
+        <button type="submit" class="auth-submit-btn" style="width: auto; padding: 10px 16px;">Create &amp; Add</button>
+      </form>
+    </div>
+  </div>
+
   <div id="concept-image-lightbox" class="modal-backdrop hidden" style="z-index: 100000;">
     <div class="lightbox-modal-content">
       <button type="button" class="lightbox-close-btn" id="lightbox-close-btn" aria-label="Close">&times;</button>
@@ -1626,6 +1729,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=161.0"></script>
+  <script src="app.js?v=162.0"></script>
 </body>
 </html>

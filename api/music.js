@@ -595,6 +595,192 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
   };
 }
 
+function collectYtmPlaylistTracks(node, out = []) {
+  const items = [];
+  collectYtmCandidates(node, items);
+  return items.map((x, idx) => ({
+    id: `ytm:${x.videoId}_${idx}`,
+    source: "ytm",
+    videoId: x.videoId,
+    title: x.title,
+    artist: x.artist || "Unknown",
+    album: x.album || "",
+    cover: `https://i.ytimg.com/vi/${x.videoId}/hqdefault.jpg`,
+    duration: Number(x.duration) || 0,
+    explicit: false,
+    streamType: "youtube",
+    previewUrl: "",
+  }));
+}
+
+function collectYtWebPlaylistTracks(node, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const item of node) collectYtWebPlaylistTracks(item, out);
+    return out;
+  }
+  const v = node.playlistVideoRenderer;
+  if (v && typeof v.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(v.videoId)) {
+    const title = (v.title?.runs || []).map((r) => r.text).join("").trim();
+    const artist = (v.shortBylineText?.runs || []).map((r) => r.text).join("").replace(/\s*-\s*Topic$/i, "").trim() || "Unknown";
+    const duration = Number(v.lengthSeconds) || parseClockDuration(v.lengthText?.simpleText || "");
+    if (title) {
+      out.push({
+        id: `yt:${v.videoId}`,
+        source: "yt",
+        videoId: v.videoId,
+        title,
+        artist,
+        album: "",
+        cover: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+        duration,
+        explicit: false,
+        streamType: "youtube",
+        previewUrl: "",
+      });
+    }
+  }
+  for (const val of Object.values(node)) collectYtWebPlaylistTracks(val, out);
+  return out;
+}
+
+async function handleImportPlaylist(rawUrl) {
+  const input = String(rawUrl || "").trim();
+  if (!input) throw new Error("Paste a YouTube Music, Tidal, or Spotify playlist URL.");
+
+  // 1. Spotify playlist URL
+  const spMatch = input.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?playlist\/([A-Za-z0-9]+)/i);
+  if (spMatch) {
+    const spId = spMatch[1];
+    const html = await fetch(`https://open.spotify.com/embed/playlist/${encodeURIComponent(spId)}`, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+      signal: AbortSignal.timeout(7000),
+    }).then((r) => {
+      if (!r.ok) throw new Error(`Spotify playlist fetch failed (${r.status})`);
+      return r.text();
+    });
+    const m = html.match(/<script id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s);
+    if (!m) throw new Error("Could not read Spotify playlist tracks. Make sure the playlist is public.");
+    const entity = JSON.parse(m[1])?.props?.pageProps?.state?.data?.entity;
+    const plCover = entity?.coverArt?.sources?.[0]?.url || "";
+    const tracks = (entity?.trackList || [])
+      .filter((t) => t?.title)
+      .map((t, idx) => ({
+        id: `spotify:${t.uid || t.uri || idx}`,
+        source: "spotify",
+        title: t.title,
+        artist: t.subtitle || "Unknown",
+        album: entity?.name || "Spotify Import",
+        cover: plCover,
+        duration: Math.round((Number(t.duration) || 0) / 1000),
+        explicit: Boolean(t.isExplicit),
+        streamType: "youtube",
+        previewUrl: t.audioPreview?.url || "",
+      }));
+    if (!tracks.length) throw new Error("No tracks found in that Spotify playlist.");
+    return {
+      playlist: {
+        name: entity?.name || "Spotify Playlist",
+        source: "spotify",
+        cover: plCover,
+        tracks,
+      },
+    };
+  }
+
+  // 2. Tidal playlist URL
+  const tidalMatch = input.match(/tidal\.com\/(?:browse\/)?playlist\/([a-f0-9-]{16,})/i);
+  if (tidalMatch) {
+    const uuid = tidalMatch[1];
+    const [plMeta, plItems] = await Promise.all([
+      tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}`),
+      tidalGet(`/v1/playlists/${encodeURIComponent(uuid)}/items`, { limit: 100 }),
+    ]);
+    const plCover = tidalCoverUrl(plMeta?.squareImage || plMeta?.image, 640);
+    const tracks = (plItems?.items || [])
+      .map((entry) => entry?.item || entry)
+      .map(normalizeTidalTrack)
+      .filter(Boolean);
+    if (!tracks.length) throw new Error("No tracks found in that Tidal playlist.");
+    return {
+      playlist: {
+        name: plMeta?.title || "Tidal Playlist",
+        source: "tidal",
+        cover: plCover || tracks[0]?.cover || "",
+        tracks,
+      },
+    };
+  }
+
+  // 3. YouTube Music / YouTube playlist URL (or raw PL/OLAK list id)
+  let listId = "";
+  try {
+    const u = new URL(input.startsWith("http") ? input : `https://${input}`);
+    if (/youtu/i.test(u.hostname)) listId = u.searchParams.get("list") || "";
+  } catch (_) {}
+  if (!listId) {
+    const lm = input.match(/[?&]list=([A-Za-z0-9_-]+)/);
+    if (lm) listId = lm[1];
+  }
+  if (listId) {
+    const browseId = listId.startsWith("VL") ? listId : `VL${listId}`;
+    let name = "";
+    let cover = "";
+    let tracks = [];
+
+    try {
+      const ytm = await fetchJson(
+        `${YTM_BASE}/youtubei/v1/browse?prettyPrint=false`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Youtube-Client-Name": "67",
+            "X-Youtube-Client-Version": "1.20260927.17.00",
+            Origin: YTM_BASE,
+          },
+          body: JSON.stringify({
+            context: { client: { clientName: "WEB_REMIX", clientVersion: "1.20260927.17.00" } },
+            browseId,
+          }),
+        },
+        7000,
+      );
+      const headerNode =
+        ytm?.header?.musicResponsiveHeaderRenderer ||
+        ytm?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer;
+      name = (headerNode?.title?.runs || []).map((r) => r.text).join("").trim();
+      cover = headerNode?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.at(-1)?.url || "";
+      tracks = collectYtmPlaylistTracks(ytm);
+    } catch (_) {}
+
+    if (tracks.length === 0) {
+      const ytHtml = await fetch(`https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+        signal: AbortSignal.timeout(7000),
+      }).then((r) => (r.ok ? r.text() : ""));
+      const jm = ytHtml.match(/var ytInitialData = (\{.*?\});<\/script>/s);
+      if (jm) {
+        const jd = JSON.parse(jm[1]);
+        name = name || jd?.metadata?.playlistMetadataRenderer?.title || "";
+        tracks = collectYtWebPlaylistTracks(jd);
+      }
+    }
+
+    if (!tracks.length) throw new Error("Could not read tracks from that YouTube / YouTube Music playlist. Make sure it is Public or Unlisted.");
+    return {
+      playlist: {
+        name: name || "YouTube Music Playlist",
+        source: "ytm",
+        cover: cover || tracks[0]?.cover || "",
+        tracks,
+      },
+    };
+  }
+
+  throw new Error("Unsupported playlist link. Paste a public Spotify, YouTube Music, or Tidal playlist URL.");
+}
+
 module.exports = async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -624,6 +810,9 @@ module.exports = async (req, res) => {
       return res.status(200).json(
         await resolveYouTubeIds(query.title || "", query.artist || "", query.album || "", Number(query.duration) || 0),
       );
+    }
+    if (action === "import-playlist") {
+      return res.status(200).json(await handleImportPlaylist(query.url || ""));
     }
 
     return res.status(400).json({ error: `Unknown action: ${action}` });

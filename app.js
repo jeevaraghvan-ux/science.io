@@ -6924,6 +6924,8 @@ class ScienceIoApp {
     this.setupPublishSystem();
     this.readingSuite.init();
     if (this.calculator) this.calculator.init();
+    this.authManager = new SkienceAuthManager(this);
+    this.authManager.init();
     this.musicPlayer = new SkienceMusicPlayer(this);
     this.musicPlayer.init();
     this.setupMonochromeProSystem();
@@ -9494,10 +9496,17 @@ class ScienceIoApp {
         navLinks.forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         const targetId = btn.dataset.scroll;
+        if (targetId === "music-player-section" && this.musicPlayer?.openDrawer) {
+          updateActiveTab("music");
+          this.musicPlayer.openDrawer();
+          return;
+        }
+        if (this.musicPlayer?.isDrawerOpen) {
+          this.musicPlayer.closeDrawer();
+        }
         if (targetId === "hero") updateActiveTab("home");
         else if (targetId === "notes-section") updateActiveTab("notes");
         else if (targetId === "calculator-section") updateActiveTab("calc");
-        else if (targetId === "music-player-section") updateActiveTab("music");
 
         const target = document.getElementById(targetId);
         if (target) target.scrollIntoView({ behavior: "smooth" });
@@ -10004,6 +10013,20 @@ class ScienceIoApp {
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
 
       if (e.key === "Escape") {
+        const authModal = document.getElementById("auth-modal");
+        const plModal = document.getElementById("music-playlist-modal");
+        if (plModal && !plModal.classList.contains("hidden")) {
+          plModal.classList.add("hidden");
+          return;
+        }
+        if (authModal && !authModal.classList.contains("hidden")) {
+          authModal.classList.add("hidden");
+          return;
+        }
+        if (this.musicPlayer?.isDrawerOpen) {
+          this.musicPlayer.closeDrawer();
+          return;
+        }
         if (notesOpen) {
           this.closeNotesViewer();
           return;
@@ -11416,7 +11439,6 @@ class ScienceIoApp {
         keywords: "music player mp3 songs albums artists search new releases top hits",
         action: () => {
           document.getElementById("nav-btn-music")?.click();
-          document.getElementById("music-player-section")?.scrollIntoView({ behavior: "smooth" });
         }
       },
       {
@@ -12750,7 +12772,6 @@ class ScienceIoApp {
             document.getElementById("nav-btn-calc")?.click();
             break;
           case "music":
-            document.getElementById("music-player-section")?.scrollIntoView({ behavior: "smooth" });
             document.getElementById("nav-btn-music")?.click();
             break;
           case "aboutme":
@@ -14974,10 +14995,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let activeInput = null;
   document.addEventListener("focusin", (e) => {
-    if ((e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") && !e.target.closest("#music-player-section")) {
+    const insideExcluded = e.target.closest("#music-player-section, #auth-modal, #music-playlist-modal");
+    if ((e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") && !insideExcluded) {
       activeInput = e.target;
       mk.classList.remove("hidden");
-    } else if (e.target.closest("#music-player-section")) {
+    } else if (insideExcluded) {
       activeInput = null;
       mk.classList.add("hidden");
     }
@@ -15032,7 +15054,12 @@ class SkienceMusicPlayer {
     this.progressTimer = null;
     this.stageVisible = false;
     this.isSeeking = false;
+    this.isDrawerOpen = false;
     this._playToken = 0;
+    this._resolvedCache = new Map();
+    this._prefetchPromises = new Map();
+    this._pickerTrack = null;
+    this.sessionKey = "skience_music_session_v1";
     this.library = this.loadLibrary();
   }
 
@@ -15043,7 +15070,164 @@ class SkienceMusicPlayer {
     this.setGreeting();
     this.bindEvents();
     this.bindAudioEvents();
+    this.restoreSession();
     this.loadBrowse();
+  }
+
+  openDrawer() {
+    const section = document.getElementById("music-player-section");
+    if (!section) return;
+    section.classList.add("drawer-open");
+    document.body.classList.add("music-drawer-open");
+    document.body.style.overflow = "hidden";
+    document.getElementById("music-drawer-close")?.classList.remove("hidden");
+    this.isDrawerOpen = true;
+    document.querySelectorAll(".nav-link[data-scroll]").forEach((b) => {
+      b.classList.toggle("active", b.id === "nav-btn-music");
+    });
+    if (this.currentView === "library") this.renderLibrary();
+  }
+
+  closeDrawer(restoreNav = true) {
+    const section = document.getElementById("music-player-section");
+    if (!section) return;
+    section.classList.remove("drawer-open");
+    document.body.classList.remove("music-drawer-open");
+    document.body.style.overflow = "";
+    document.getElementById("music-drawer-close")?.classList.add("hidden");
+    this.isDrawerOpen = false;
+
+    if (restoreNav) {
+      const calcSec = document.getElementById("calculator-section");
+      const notesSec = document.getElementById("notes-section");
+      let activeId = "nav-btn-home";
+      if (calcSec && calcSec.getBoundingClientRect().top <= 250) activeId = "nav-btn-calc";
+      else if (notesSec && notesSec.getBoundingClientRect().top <= 250) activeId = "nav-btn-notes";
+      document.querySelectorAll(".nav-link[data-scroll]").forEach((b) => {
+        b.classList.toggle("active", b.id === activeId);
+      });
+    }
+  }
+
+  saveSession() {
+    try {
+      const payload = {
+        queue: this.queue.slice(0, 80),
+        queueIndex: this.queueIndex,
+        currentTrack: this.currentTrack,
+        volume: this.volume,
+        repeatMode: this.repeatMode,
+        isShuffle: this.isShuffle
+      };
+      localStorage.setItem(this.sessionKey, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  restoreSession() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.sessionKey) || "null");
+      if (!raw || typeof raw !== "object") return;
+      if (typeof raw.volume === "number" && raw.volume >= 0 && raw.volume <= 1) {
+        this.volume = raw.volume;
+        const volSlider = document.getElementById("music-vol-slider");
+        if (volSlider) volSlider.value = String(Math.round(this.volume * 100));
+        this.applyVolume();
+      }
+      if (raw.repeatMode && ["off", "all", "one"].includes(raw.repeatMode)) {
+        this.repeatMode = raw.repeatMode;
+        const rBtn = document.getElementById("music-btn-repeat");
+        if (rBtn) {
+          rBtn.classList.toggle("active", this.repeatMode !== "off");
+          rBtn.title = `Repeat: ${this.repeatMode}`;
+        }
+      }
+      if (typeof raw.isShuffle === "boolean") {
+        this.isShuffle = raw.isShuffle;
+        document.getElementById("music-btn-shuffle")?.classList.toggle("active", this.isShuffle);
+      }
+      if (Array.isArray(raw.queue) && raw.queue.length && raw.currentTrack) {
+        this.queue = raw.queue;
+        this.queueIndex = Math.max(0, Math.min(Number(raw.queueIndex) || 0, this.queue.length - 1));
+        this.currentTrack = this.queue[this.queueIndex] || raw.currentTrack;
+        this.mode = "idle";
+        this.updateNowPlayingUi(this.currentTrack, { quiet: true });
+        this.highlightActiveTrackRow();
+      }
+    } catch (_) {}
+  }
+
+  getResolveCacheKey(track) {
+    if (!track) return "";
+    return `${(track.title || "").toLowerCase().trim()}|${(track.artist || "").toLowerCase().trim()}|${(track.album || "").toLowerCase().trim()}`;
+  }
+
+  async resolveTrackCached(track) {
+    if (!track) return {};
+    if (track.videoId) {
+      return { youtubeIds: [track.videoId] };
+    }
+    const key = this.getResolveCacheKey(track);
+    if (this._resolvedCache.has(key)) {
+      return this._resolvedCache.get(key);
+    }
+    if (this._prefetchPromises.has(key)) {
+      return this._prefetchPromises.get(key);
+    }
+    const p = this.api("resolve", {
+      title: track.title,
+      artist: track.artist,
+      album: track.album || "",
+      duration: track.duration || ""
+    })
+      .then((res) => {
+        if (this._resolvedCache.size > 120) {
+          const firstKey = this._resolvedCache.keys().next().value;
+          if (firstKey) this._resolvedCache.delete(firstKey);
+        }
+        this._resolvedCache.set(key, res);
+        this._prefetchPromises.delete(key);
+        return res;
+      })
+      .catch((err) => {
+        this._prefetchPromises.delete(key);
+        throw err;
+      });
+    this._prefetchPromises.set(key, p);
+    return p;
+  }
+
+  prefetchNextTracks() {
+    if (!this.queue.length || this.queueIndex < 0) return;
+    [1, 2].forEach((offset) => {
+      let idx = this.queueIndex + offset;
+      if (idx >= this.queue.length) {
+        if (this.repeatMode === "all") idx = idx % this.queue.length;
+        else return;
+      }
+      const nextTrack = this.queue[idx];
+      if (!nextTrack || nextTrack.streamType === "mp3" || nextTrack.videoId) return;
+      const key = this.getResolveCacheKey(nextTrack);
+      if (this._resolvedCache.has(key) || this._prefetchPromises.has(key)) return;
+      this.resolveTrackCached(nextTrack).catch(() => {});
+    });
+  }
+
+  enqueueTrack(track) {
+    if (!track) return;
+    if (!this.currentTrack && !this.queue.length) {
+      this.playFromList([track], 0);
+      return;
+    }
+    const copy = { ...track };
+    this.queue.push(copy);
+    this.saveSession();
+    const qDrawer = document.getElementById("music-queue-drawer");
+    if (qDrawer && !qDrawer.classList.contains("hidden")) {
+      this.renderQueue();
+    }
+    if (this.queue.length - 1 - this.queueIndex <= 2) {
+      this.prefetchNextTracks();
+    }
   }
 
   setGreeting() {
@@ -15177,6 +15361,7 @@ class SkienceMusicPlayer {
     document.getElementById("music-btn-shuffle")?.addEventListener("click", () => {
       this.isShuffle = !this.isShuffle;
       document.getElementById("music-btn-shuffle")?.classList.toggle("active", this.isShuffle);
+      this.saveSession();
     });
     document.getElementById("music-btn-repeat")?.addEventListener("click", () => {
       const order = ["off", "all", "one"];
@@ -15186,6 +15371,7 @@ class SkienceMusicPlayer {
         btn.classList.toggle("active", this.repeatMode !== "off");
         btn.title = `Repeat: ${this.repeatMode}`;
       }
+      this.saveSession();
     });
     document.getElementById("music-np-save-btn")?.addEventListener("click", () => {
       this.toggleSaveTrack(this.currentTrack);
@@ -15212,6 +15398,7 @@ class SkienceMusicPlayer {
       this.volume = Math.max(0, Math.min(1, (Number(volSlider.value) || 0) / 100));
       this.isMuted = this.volume === 0;
       this.applyVolume();
+      this.saveSession();
     });
     document.getElementById("music-btn-mute")?.addEventListener("click", () => {
       this.isMuted = !this.isMuted;
@@ -15236,6 +15423,44 @@ class SkienceMusicPlayer {
     document.getElementById("music-stage-close")?.addEventListener("click", () => {
       this.stageVisible = false;
       this.updateStageVisibility();
+    });
+
+    document.getElementById("music-drawer-close")?.addEventListener("click", () => {
+      this.closeDrawer();
+    });
+    document.getElementById("music-player-section")?.addEventListener("click", (e) => {
+      if (this.isDrawerOpen && e.target && e.target.id === "music-player-section") {
+        this.closeDrawer();
+      }
+    });
+    document.getElementById("music-account-pill")?.addEventListener("click", () => {
+      this.app?.authManager?.openModal();
+    });
+    document.getElementById("music-np-add-pl-btn")?.addEventListener("click", () => {
+      if (this.currentTrack) this.openPlaylistPicker(this.currentTrack);
+    });
+
+    const pickerModal = document.getElementById("music-playlist-modal");
+    document.getElementById("pl-picker-close")?.addEventListener("click", () => {
+      pickerModal?.classList.add("hidden");
+    });
+    pickerModal?.addEventListener("click", (e) => {
+      if (e.target === pickerModal) pickerModal.classList.add("hidden");
+    });
+    document.getElementById("pl-quick-create-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("pl-quick-name");
+      const name = input?.value?.trim();
+      if (!name || !this._pickerTrack) return;
+      const auth = this.app?.authManager;
+      if (!auth || !auth.isSignedIn()) {
+        pickerModal?.classList.add("hidden");
+        auth?.openModal("signup", "Sign in or verify your email to create playlists.");
+        return;
+      }
+      await auth.createPlaylist(name, this._pickerTrack);
+      if (input) input.value = "";
+      pickerModal?.classList.add("hidden");
     });
   }
 
@@ -15375,7 +15600,7 @@ class SkienceMusicPlayer {
     });
   }
 
-  buildTrackRow(track, list, idx) {
+  buildTrackRow(track, list, idx, options = {}) {
     const row = document.createElement("div");
     row.className = "music-track-row";
     if (this.currentTrack && String(this.currentTrack.id) === String(track.id)) {
@@ -15392,8 +15617,28 @@ class SkienceMusicPlayer {
         </div>
         <div class="music-track-artist">${escapeHtml(track.artist)}</div>
       </div>
+      <div class="music-track-actions">
+        <button type="button" class="music-row-icon-btn music-q-btn" title="Add to Up Next queue">+Q</button>
+        <button type="button" class="music-row-icon-btn music-pl-btn" title="Add to playlist">+</button>
+        ${typeof options.onRemove === "function" ? `<button type="button" class="music-row-icon-btn music-rm-btn" title="Remove from playlist">&times;</button>` : ""}
+      </div>
       <span class="music-track-dur">${this.formatDuration(track.duration)}</span>
     `;
+    const qBtn = row.querySelector(".music-q-btn");
+    qBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.enqueueTrack(track);
+      qBtn.textContent = "✓";
+      setTimeout(() => { qBtn.textContent = "+Q"; }, 900);
+    });
+    row.querySelector(".music-pl-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openPlaylistPicker(track);
+    });
+    row.querySelector(".music-rm-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      options.onRemove?.(track, idx);
+    });
     row.addEventListener("click", () => {
       this.playFromList(list, idx);
     });
@@ -15562,11 +15807,138 @@ class SkienceMusicPlayer {
     const box = document.getElementById("music-library-content");
     if (!box) return;
     box.innerHTML = "";
-    const { saved, recent } = this.library;
-    if (!saved.length && !recent.length) {
-      box.innerHTML = `<div class="music-loading-msg">Save songs with the heart button or start listening to build your library.</div>`;
-      return;
+
+    const auth = this.app?.authManager;
+    const user = auth?.user || null;
+    const playlists = Array.isArray(auth?.playlists) ? auth.playlists : [];
+
+    // Account + Create Playlist + Import Playlist Toolbar
+    const toolbar = document.createElement("div");
+    toolbar.className = "music-lib-toolbar";
+    toolbar.innerHTML = `
+      <div class="music-lib-panel">
+        <h4>${user ? `Account playlists (${escapeHtml(user.name || user.email)})` : "Create & Sync Playlists"}</h4>
+        <form id="lib-create-pl-form" class="music-lib-form-row">
+          <input type="text" id="lib-create-pl-name" class="music-lib-input" maxlength="80" placeholder="${user ? "New playlist name..." : "Sign in to create playlists..."}" required />
+          <button type="submit" class="music-play-all-btn">${user ? "Create" : "Sign In"}</button>
+        </form>
+        <div class="music-lib-status" id="lib-create-status">
+          ${user ? `Signed in as ${escapeHtml(user.email)}.` : "Create a skience account with 6-digit email verification to save cloud playlists."}
+        </div>
+      </div>
+      <div class="music-lib-panel">
+        <h4>Import Playlist (YouTube Music, Tidal, Spotify)</h4>
+        <form id="lib-import-pl-form" class="music-lib-form-row">
+          <input type="url" id="lib-import-url" class="music-lib-input" placeholder="Paste YTM, Tidal, or Spotify playlist URL..." required />
+          <button type="submit" class="music-play-all-btn" id="lib-import-btn">Import</button>
+        </form>
+        <div class="music-lib-status" id="lib-import-status">Public playlist links import all tracks cleanly into your library.</div>
+      </div>
+    `;
+    box.appendChild(toolbar);
+
+    toolbar.querySelector("#lib-create-pl-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = toolbar.querySelector("#lib-create-pl-name");
+      const statusEl = toolbar.querySelector("#lib-create-status");
+      const name = input?.value?.trim();
+      if (!auth || !auth.isSignedIn()) {
+        auth?.openModal("signup", "Sign in with your email code to create and save playlists.");
+        return;
+      }
+      if (!name) return;
+      try {
+        if (statusEl) {
+          statusEl.classList.remove("error");
+          statusEl.textContent = "Creating playlist...";
+        }
+        await auth.createPlaylist(name);
+        if (input) input.value = "";
+      } catch (err) {
+        if (statusEl) {
+          statusEl.classList.add("error");
+          statusEl.textContent = err.message || "Could not create playlist.";
+        }
+      }
+    });
+
+    toolbar.querySelector("#lib-import-pl-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const urlInput = toolbar.querySelector("#lib-import-url");
+      const statusEl = toolbar.querySelector("#lib-import-status");
+      const btn = toolbar.querySelector("#lib-import-btn");
+      const url = urlInput?.value?.trim();
+      if (!url) return;
+      if (!auth || !auth.isSignedIn()) {
+        auth?.openModal("signup", "Sign in first so we can save the imported playlist to your account.");
+        return;
+      }
+      if (btn) btn.disabled = true;
+      if (statusEl) {
+        statusEl.classList.remove("error");
+        statusEl.textContent = "Fetching playlist tracks from source...";
+      }
+      try {
+        const res = await this.api("import-playlist", { url });
+        const imp = res?.playlist;
+        if (!imp || !Array.isArray(imp.tracks) || !imp.tracks.length) {
+          throw new Error("No tracks found in that playlist.");
+        }
+        await auth.createPlaylist(imp.name || "Imported Playlist", null, {
+          source: imp.source || "imported",
+          cover: imp.cover || imp.tracks[0]?.cover || "",
+          tracks: imp.tracks
+        });
+        if (urlInput) urlInput.value = "";
+        if (statusEl) {
+          statusEl.classList.remove("error");
+          statusEl.textContent = `Imported "${imp.name}" (${imp.tracks.length} tracks).`;
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.classList.add("error");
+          statusEl.textContent = err.message || "Playlist import failed. Make sure the playlist is public.";
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // User Playlists Shelf
+    if (playlists.length) {
+      const plSec = document.createElement("div");
+      plSec.className = "music-section-block";
+      plSec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">your playlists</h3></div><div class="music-albums-shelf" id="music-lib-playlists-shelf"></div>`;
+      const shelf = plSec.querySelector("#music-lib-playlists-shelf");
+      playlists.forEach((pl) => {
+        const cover = pl.cover || pl.tracks?.[0]?.cover || "";
+        const card = document.createElement("div");
+        card.className = "music-album-card";
+        card.innerHTML = `
+          <div class="music-album-cover-wrap">
+            ${cover ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(pl.name)}" loading="lazy" onerror="this.style.opacity='0'" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e293b,#0f172a);color:#93c5fd;font-size:2rem;font-weight:800;">♪</div>`}
+            <button type="button" class="music-album-play-badge" title="Play playlist">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><polygon points="4 2.5 13.5 8 4 13.5"/></svg>
+            </button>
+          </div>
+          <div class="music-album-title">${escapeHtml(pl.name || "Untitled Playlist")}</div>
+          <div class="music-album-sub">${(pl.tracks || []).length} songs</div>
+          ${pl.source && pl.source !== "skience" ? `<span class="music-pl-source-tag">${escapeHtml(pl.source)}</span>` : ""}
+        `;
+        card.addEventListener("click", (e) => {
+          if (e.target.closest(".music-album-play-badge")) {
+            e.stopPropagation();
+            if (pl.tracks?.length) this.playFromList(pl.tracks, 0, { allowInitialShuffle: true });
+          } else {
+            this.openPlaylist(pl.id);
+          }
+        });
+        shelf.appendChild(card);
+      });
+      box.appendChild(plSec);
     }
+
+    const { saved, recent } = this.library;
     if (saved.length) {
       const sec = document.createElement("div");
       sec.className = "music-section-block";
@@ -15584,6 +15956,92 @@ class SkienceMusicPlayer {
       recent.forEach((t, idx) => listEl.appendChild(this.buildTrackRow(t, recent, idx)));
       box.appendChild(sec);
     }
+    if (!playlists.length && !saved.length && !recent.length) {
+      const empty = document.createElement("div");
+      empty.className = "music-loading-msg";
+      empty.textContent = "Create or import a playlist above, save songs with the heart button, or start listening.";
+      box.appendChild(empty);
+    }
+  }
+
+  openPlaylist(playlistId) {
+    const auth = this.app?.authManager;
+    const pl = auth?.playlists?.find((p) => String(p.id) === String(playlistId));
+    if (!pl) return;
+    this.navigateTo("detail");
+    const box = document.getElementById("music-detail-content");
+    if (!box) return;
+    const cover = pl.cover || pl.tracks?.[0]?.cover || "";
+    const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+    box.innerHTML = `
+      <div class="music-detail-hero">
+        ${cover ? `<img class="music-detail-cover" src="${escapeHtml(cover)}" alt="" onerror="this.style.opacity='0'" />` : `<div class="music-detail-cover" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e293b,#0f172a);color:#93c5fd;font-size:3rem;font-weight:800;">♪</div>`}
+        <div>
+          <h2 class="music-greeting" style="margin-bottom: 6px;">${escapeHtml(pl.name)}</h2>
+          <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${tracks.length} songs${pl.source && pl.source !== "skience" ? ` • Imported from ${escapeHtml(pl.source)}` : ""}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
+            <button type="button" class="auth-secondary-btn" id="music-pl-delete-btn" style="padding:7px 14px;font-size:0.8rem;">Delete Playlist</button>
+          </div>
+        </div>
+      </div>
+      <div class="music-detail-list" id="music-detail-tracks"></div>
+    `;
+    const listEl = box.querySelector("#music-detail-tracks");
+    if (!tracks.length) {
+      listEl.innerHTML = `<div class="music-loading-msg">No songs in this playlist yet. Click + on any track to add it here.</div>`;
+    } else {
+      tracks.forEach((t, idx) => {
+        listEl.appendChild(this.buildTrackRow(t, tracks, idx, {
+          onRemove: async (track) => {
+            await auth.removeTrackFromPlaylist(pl.id, track.id);
+            this.openPlaylist(pl.id);
+          }
+        }));
+      });
+    }
+    box.querySelector("#music-detail-play-all")?.addEventListener("click", () => {
+      if (tracks.length) this.playFromList(tracks, 0, { allowInitialShuffle: true });
+    });
+    box.querySelector("#music-pl-delete-btn")?.addEventListener("click", async () => {
+      await auth.deletePlaylist(pl.id);
+      this.viewStack = [];
+      this.renderLibrary();
+      this.showView("library");
+    });
+  }
+
+  openPlaylistPicker(track) {
+    if (!track) return;
+    const auth = this.app?.authManager;
+    if (!auth || !auth.isSignedIn()) {
+      auth?.openModal("signup", "Sign in with your email code to save songs to custom playlists.");
+      return;
+    }
+    this._pickerTrack = track;
+    const modal = document.getElementById("music-playlist-modal");
+    const titleEl = document.getElementById("pl-picker-track-title");
+    const listEl = document.getElementById("pl-picker-list");
+    if (!modal || !listEl) return;
+    if (titleEl) titleEl.textContent = track.title || "Add to Playlist";
+    listEl.innerHTML = "";
+    const playlists = Array.isArray(auth.playlists) ? auth.playlists : [];
+    if (!playlists.length) {
+      listEl.innerHTML = `<div class="music-loading-msg" style="padding:10px 0;">No playlists yet. Create one below!</div>`;
+    } else {
+      playlists.forEach((pl) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "pl-picker-item";
+        item.innerHTML = `<span>${escapeHtml(pl.name)}</span><small>${(pl.tracks || []).length} songs</small>`;
+        item.addEventListener("click", async () => {
+          await auth.addTrackToPlaylist(pl.id, track);
+          modal.classList.add("hidden");
+        });
+        listEl.appendChild(item);
+      });
+    }
+    modal.classList.remove("hidden");
   }
 
   renderQueue() {
@@ -15617,6 +16075,7 @@ class SkienceMusicPlayer {
     this.isPlaying = false;
     this.ytCandidates = [];
     this.ytCandidateIndex = 0;
+    this._triedDirectFallbackFor = null;
 
     // Reset current playback position immediately for crisp visual feedback
     const curEl = document.getElementById("music-time-cur");
@@ -15625,6 +16084,7 @@ class SkienceMusicPlayer {
     if (slider) slider.value = "0";
 
     this.recordRecentTrack(track);
+    this.saveSession();
     this.updateNowPlayingUi(track);
     this.updatePlayButton();
     this.highlightActiveTrackRow();
@@ -15649,16 +16109,12 @@ class SkienceMusicPlayer {
       this.audio.currentTime = 0;
       this.applyVolume();
       this.audio.play().catch(() => {});
+      this.prefetchNextTracks();
       return;
     }
 
     try {
-      const resolved = await this.api("resolve", {
-        title: track.title,
-        artist: track.artist,
-        album: track.album || "",
-        duration: track.duration || ""
-      });
+      const resolved = await this.resolveTrackCached(track);
       if (token !== this._playToken || this.currentTrack?.id !== track.id) return;
 
       if (resolved.x8rrStreamUrl) {
@@ -15667,6 +16123,7 @@ class SkienceMusicPlayer {
         this.audio.src = resolved.x8rrStreamUrl;
         this.applyVolume();
         this.audio.play().catch(() => {});
+        this.prefetchNextTracks();
         return;
       }
 
@@ -15676,6 +16133,7 @@ class SkienceMusicPlayer {
         this.ytCandidateIndex = 0;
         this.mode = "youtube";
         this.updateStageVisibility();
+        this.prefetchNextTracks();
         await this.playYouTubeCandidate(token);
         return;
       }
@@ -15726,6 +16184,27 @@ class SkienceMusicPlayer {
     if (token !== this._playToken) return;
     const vid = this.ytCandidates[this.ytCandidateIndex];
     if (!vid) {
+      // If a direct imported videoId failed/errored, fall back cleanly to smart metadata search once
+      const tr = this.currentTrack;
+      if (tr && tr.videoId && !this._triedDirectFallbackFor) {
+        this._triedDirectFallbackFor = tr.id;
+        try {
+          const fallback = await this.api("resolve", {
+            title: tr.title,
+            artist: tr.artist,
+            album: tr.album || "",
+            duration: tr.duration || ""
+          });
+          if (token === this._playToken && Array.isArray(fallback?.youtubeIds) && fallback.youtubeIds.length) {
+            this.ytCandidates = fallback.youtubeIds.filter((x) => x !== tr.videoId);
+            this.ytCandidateIndex = 0;
+            if (this.ytCandidates.length > 0) {
+              await this.playYouTubeCandidate(token);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
       if (this.currentTrack?.previewUrl) {
         this.mode = "audio";
         this.updateStageVisibility();
@@ -15809,6 +16288,10 @@ class SkienceMusicPlayer {
     if (!this.currentTrack) {
       const hits = this.browseData?.topHits || [];
       if (hits.length) this.playFromList(hits, 0);
+      return;
+    }
+    if (this.mode === "idle") {
+      this.playAtIndex(Math.max(0, this.queueIndex));
       return;
     }
     if (this.mode === "audio") {
@@ -15908,13 +16391,14 @@ class SkienceMusicPlayer {
     }, 500);
   }
 
-  updateNowPlayingUi(track) {
+  updateNowPlayingUi(track, { quiet = false } = {}) {
     const artWrap = document.getElementById("music-np-art-wrap");
     const artImg = document.getElementById("music-np-art");
     const titleEl = document.getElementById("music-np-title");
     const artistEl = document.getElementById("music-np-artist");
     const durEl = document.getElementById("music-time-dur");
     const saveBtn = document.getElementById("music-np-save-btn");
+    const addPlBtn = document.getElementById("music-np-add-pl-btn");
 
     if (artWrap) artWrap.classList.toggle("hidden", !track.cover);
     if (artImg) artImg.src = track.cover || "";
@@ -15925,9 +16409,10 @@ class SkienceMusicPlayer {
     if (artistEl) artistEl.textContent = track.artist || "";
     if (durEl) durEl.textContent = this.formatDuration(track.duration);
     if (saveBtn) saveBtn.classList.remove("hidden");
+    if (addPlBtn) addPlBtn.classList.remove("hidden");
     this.updateSaveBtn();
 
-    if (this.app?.dynamicIsland?.trigger) {
+    if (!quiet && this.app?.dynamicIsland?.trigger) {
       this.app.dynamicIsland.trigger({
         icon: "music",
         title: track.title || "Music",
@@ -15943,7 +16428,9 @@ class SkienceMusicPlayer {
         }
       });
     }
-    this.app?.dynamicIsland?.syncMusic?.(track.title, true);
+    if (!quiet) {
+      this.app?.dynamicIsland?.syncMusic?.(track.title, true);
+    }
   }
 
   updateSaveBtn() {
@@ -15962,6 +16449,350 @@ class SkienceMusicPlayer {
     document.querySelectorAll("#music-player-section .music-track-row").forEach((el) => {
       el.classList.toggle("active", curId && el.dataset.trackId === curId);
     });
+  }
+}
+
+class SkienceAuthManager {
+  constructor(app) {
+    this.app = app;
+    this.storageKey = "skience_auth_session_v1";
+    this.token = "";
+    this.user = null;
+    this.playlists = [];
+    this.pendingEmail = "";
+  }
+
+  isSignedIn() {
+    return Boolean(this.token && this.user && this.user.email);
+  }
+
+  async init() {
+    this.bindEvents();
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.storageKey) || "null");
+      if (saved && saved.token && saved.user) {
+        this.token = saved.token;
+        this.user = saved.user;
+        this.updateAccountBadges();
+        const meRes = await fetch("/api/auth?action=me", {
+          headers: { Authorization: `Bearer ${this.token}` }
+        });
+        if (meRes.ok) {
+          const data = await meRes.json();
+          if (data?.user) this.user = data.user;
+          await this.loadPlaylists();
+        } else if (meRes.status === 401) {
+          this.clearSession();
+        }
+      }
+    } catch (_) {}
+    this.updateAccountBadges();
+  }
+
+  saveSession(token, user) {
+    this.token = token;
+    this.user = user;
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify({ token, user }));
+    } catch (_) {}
+    this.updateAccountBadges();
+  }
+
+  clearSession() {
+    this.token = "";
+    this.user = null;
+    this.playlists = [];
+    try {
+      localStorage.removeItem(this.storageKey);
+    } catch (_) {}
+    this.updateAccountBadges();
+    if (this.app?.musicPlayer?.currentView === "library") {
+      this.app.musicPlayer.renderLibrary();
+    }
+  }
+
+  updateAccountBadges() {
+    const label = this.isSignedIn() ? (this.user.name || this.user.email.split("@")[0]) : "Sign In";
+    const navBtn = document.getElementById("nav-btn-account");
+    const navLbl = document.getElementById("nav-account-label");
+    const mPill = document.getElementById("music-account-pill");
+    const mLbl = document.getElementById("music-account-label");
+    if (navBtn) navBtn.classList.toggle("signed-in", this.isSignedIn());
+    if (navLbl) navLbl.textContent = label;
+    if (mPill) mPill.classList.toggle("signed-in", this.isSignedIn());
+    if (mLbl) mLbl.textContent = this.isSignedIn() ? label : "Sign in";
+  }
+
+  showBanner(msg, isError = false) {
+    const banner = document.getElementById("auth-status-banner");
+    if (!banner) return;
+    if (!msg) {
+      banner.classList.add("hidden");
+      banner.classList.remove("error");
+      banner.textContent = "";
+      return;
+    }
+    banner.textContent = msg;
+    banner.classList.toggle("error", Boolean(isError));
+    banner.classList.remove("hidden");
+  }
+
+  setMode(mode, bannerMsg = "", isError = false) {
+    const titleEl = document.getElementById("auth-card-title");
+    const tabsEl = document.getElementById("auth-mode-tabs");
+    const tabIn = document.getElementById("auth-tab-signin");
+    const tabUp = document.getElementById("auth-tab-signup");
+    const fIn = document.getElementById("auth-signin-form");
+    const fUp = document.getElementById("auth-signup-form");
+    const fVer = document.getElementById("auth-verify-form");
+    const prof = document.getElementById("auth-profile-view");
+
+    [fIn, fUp, fVer, prof].forEach((el) => el?.classList.add("hidden"));
+
+    if (this.isSignedIn() && mode !== "verify") {
+      mode = "profile";
+    }
+
+    if (tabsEl) tabsEl.classList.toggle("hidden", mode === "verify" || mode === "profile");
+    tabIn?.classList.toggle("active", mode === "signin");
+    tabUp?.classList.toggle("active", mode === "signup");
+
+    if (mode === "signin") {
+      if (titleEl) titleEl.textContent = "Welcome back";
+      fIn?.classList.remove("hidden");
+    } else if (mode === "signup") {
+      if (titleEl) titleEl.textContent = "Create your account";
+      fUp?.classList.remove("hidden");
+    } else if (mode === "verify") {
+      if (titleEl) titleEl.textContent = "Verify your email";
+      const lbl = document.getElementById("auth-verify-email-label");
+      if (lbl) lbl.textContent = this.pendingEmail || "";
+      fVer?.classList.remove("hidden");
+    } else if (mode === "profile") {
+      if (titleEl) titleEl.textContent = "Your account";
+      const av = document.getElementById("auth-profile-avatar");
+      const nm = document.getElementById("auth-profile-name");
+      const em = document.getElementById("auth-profile-email");
+      const displayName = this.user?.name || "Listener";
+      if (av) av.textContent = displayName.charAt(0).toUpperCase();
+      if (nm) nm.textContent = displayName;
+      if (em) em.textContent = this.user?.email || "";
+      prof?.classList.remove("hidden");
+    }
+    this.showBanner(bannerMsg, isError);
+  }
+
+  openModal(mode = null, bannerMsg = "") {
+    const modal = document.getElementById("auth-modal");
+    if (!modal) return;
+    const targetMode = this.isSignedIn() ? "profile" : (mode || "signin");
+    this.setMode(targetMode, bannerMsg, false);
+    modal.classList.remove("hidden");
+  }
+
+  closeModal() {
+    document.getElementById("auth-modal")?.classList.add("hidden");
+  }
+
+  bindEvents() {
+    document.getElementById("nav-btn-account")?.addEventListener("click", () => this.openModal());
+    document.getElementById("auth-modal-close")?.addEventListener("click", () => this.closeModal());
+    const modal = document.getElementById("auth-modal");
+    modal?.addEventListener("click", (e) => {
+      if (e.target === modal) this.closeModal();
+    });
+    document.getElementById("auth-tab-signin")?.addEventListener("click", () => this.setMode("signin"));
+    document.getElementById("auth-tab-signup")?.addEventListener("click", () => this.setMode("signup"));
+    document.getElementById("auth-back-signup-btn")?.addEventListener("click", () => this.setMode("signup"));
+
+    document.getElementById("auth-signin-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = document.getElementById("auth-signin-email")?.value?.trim();
+      const password = document.getElementById("auth-signin-password")?.value || "";
+      const btn = document.getElementById("auth-signin-submit");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch("/api/auth?action=signin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (data.requiresVerification) {
+            this.pendingEmail = email.toLowerCase();
+            this.setMode("verify", data.error || "Check your email for the 6-digit code.", true);
+            return;
+          }
+          throw new Error(data.error || "Sign in failed.");
+        }
+        this.saveSession(data.token, data.user);
+        await this.loadPlaylists();
+        if (this.app?.musicPlayer?.currentView === "library") {
+          this.app.musicPlayer.renderLibrary();
+        }
+        this.setMode("profile", "Signed in cleanly!", false);
+      } catch (err) {
+        this.showBanner(err.message || "Sign in failed.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("auth-signup-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = document.getElementById("auth-signup-name")?.value?.trim();
+      const email = document.getElementById("auth-signup-email")?.value?.trim();
+      const password = document.getElementById("auth-signup-password")?.value || "";
+      const btn = document.getElementById("auth-signup-submit");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch("/api/auth?action=signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, email, password })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Sign up failed.");
+        this.pendingEmail = (data.email || email || "").toLowerCase();
+        this.setMode("verify", data.message || `We sent a 6-digit code to ${this.pendingEmail}`, false);
+        document.getElementById("auth-verify-code")?.focus();
+      } catch (err) {
+        this.showBanner(err.message || "Could not create account.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("auth-verify-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const code = document.getElementById("auth-verify-code")?.value?.trim();
+      const btn = document.getElementById("auth-verify-submit");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch("/api/auth?action=verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: this.pendingEmail, code })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Invalid verification code.");
+        this.saveSession(data.token, data.user);
+        await this.loadPlaylists();
+        if (this.app?.musicPlayer?.currentView === "library") {
+          this.app.musicPlayer.renderLibrary();
+        }
+        this.setMode("profile", "Email verified! Your playlists are ready.", false);
+      } catch (err) {
+        this.showBanner(err.message || "Verification failed.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("auth-resend-btn")?.addEventListener("click", async () => {
+      if (!this.pendingEmail) return;
+      try {
+        const res = await fetch("/api/auth?action=resend", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: this.pendingEmail })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Resend failed.");
+        this.showBanner(data.message || `Sent a fresh 6-digit code to ${this.pendingEmail}.`, false);
+      } catch (err) {
+        this.showBanner(err.message || "Could not resend code.", true);
+      }
+    });
+
+    document.getElementById("auth-open-library-btn")?.addEventListener("click", () => {
+      this.closeModal();
+      const mp = this.app?.musicPlayer;
+      if (mp) {
+        mp.openDrawer();
+        mp.renderLibrary();
+        mp.navigateTo("library");
+      }
+    });
+
+    document.getElementById("auth-signout-btn")?.addEventListener("click", () => {
+      this.clearSession();
+      this.setMode("signin", "Signed out.", false);
+    });
+  }
+
+  async loadPlaylists() {
+    if (!this.token) {
+      this.playlists = [];
+      return [];
+    }
+    try {
+      const res = await fetch("/api/playlists", {
+        headers: { Authorization: `Bearer ${this.token}` }
+      });
+      if (res.status === 401) {
+        this.clearSession();
+        return [];
+      }
+      if (!res.ok) return this.playlists;
+      const data = await res.json();
+      this.playlists = Array.isArray(data.playlists) ? data.playlists : [];
+      if (this.app?.musicPlayer?.currentView === "library") {
+        this.app.musicPlayer.renderLibrary();
+      }
+      return this.playlists;
+    } catch (_) {
+      return this.playlists;
+    }
+  }
+
+  async playlistAction(body) {
+    if (!this.token) throw new Error("Sign in required.");
+    const res = await fetch("/api/playlists", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.token}`
+      },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (res.status === 401) {
+      this.clearSession();
+      throw new Error("Session expired. Please sign in again.");
+    }
+    if (!res.ok) throw new Error(data.error || "Playlist update failed.");
+    this.playlists = Array.isArray(data.playlists) ? data.playlists : [];
+    if (this.app?.musicPlayer?.currentView === "library") {
+      this.app.musicPlayer.renderLibrary();
+    }
+    return data.playlist || this.playlists;
+  }
+
+  async createPlaylist(name, initialTrack = null, extra = {}) {
+    const tracks = Array.isArray(extra.tracks)
+      ? extra.tracks
+      : (initialTrack ? [initialTrack] : []);
+    return this.playlistAction({
+      action: "create",
+      name,
+      source: extra.source || "skience",
+      cover: extra.cover || initialTrack?.cover || "",
+      tracks
+    });
+  }
+
+  async addTrackToPlaylist(playlistId, track) {
+    return this.playlistAction({ action: "addTrack", playlistId, track });
+  }
+
+  async removeTrackFromPlaylist(playlistId, trackId) {
+    return this.playlistAction({ action: "removeTrack", playlistId, trackId });
+  }
+
+  async deletePlaylist(playlistId) {
+    return this.playlistAction({ action: "delete", playlistId });
   }
 }
 

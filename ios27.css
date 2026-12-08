@@ -4527,6 +4527,471 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   width: 82px;
 }
 
+/* Navbar Account Pill & Music Player Overlay Drawer (Idea 2) */
+.glass-pill-nav {
+  max-width: min(1080px, calc(100vw - 24px)) !important;
+}
+
+.nav-account-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e4e4e7;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.nav-account-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+.nav-account-btn.signed-in {
+  background: rgba(79, 156, 255, 0.14);
+  border-color: rgba(79, 156, 255, 0.4);
+  color: #bfdbfe;
+}
+
+.nav-account-btn .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.music-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.music-account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d8;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.music-account-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.music-account-pill.signed-in {
+  background: rgba(79, 156, 255, 0.16);
+  border-color: rgba(79, 156, 255, 0.42);
+  color: #93c5fd;
+}
+
+.music-drawer-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e4e4e7;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.music-drawer-close-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+#music-player-section.drawer-open {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 88000 !important;
+  max-width: none !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  min-height: 100vh !important;
+  padding: 20px 28px !important;
+  background: rgba(5, 6, 10, 0.84) !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  animation: musicDrawerRise 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#music-player-section.drawer-open .music-app-shell {
+  width: min(1280px, 100%);
+  height: min(820px, calc(100vh - 40px));
+  max-height: none;
+  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+@keyframes musicDrawerRise {
+  from { opacity: 0; transform: translateY(18px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Queue & Add-to-Playlist Buttons on Track Rows (Idea 3 + Playlists) */
+.music-track-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.music-track-row:hover .music-track-actions,
+.music-track-row.active .music-track-actions {
+  opacity: 1;
+}
+
+.music-row-icon-btn {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d8;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.music-row-icon-btn:hover {
+  background: rgba(79, 156, 255, 0.24);
+  border-color: rgba(79, 156, 255, 0.55);
+  color: #ffffff;
+}
+
+/* Library Account, Playlist Builder & Importer */
+.music-lib-toolbar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.music-lib-panel {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.music-lib-panel h4 {
+  margin: 0 0 8px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #f4f4f5;
+}
+
+.music-lib-form-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.music-lib-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px !important;
+  border-radius: 10px !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: rgba(0, 0, 0, 0.35) !important;
+  color: #f4f4f5 !important;
+  font-size: 0.82rem !important;
+  outline: none !important;
+}
+
+.music-lib-status {
+  margin-top: 8px;
+  font-size: 0.76rem;
+  color: #93c5fd;
+}
+
+.music-lib-status.error {
+  color: #fca5a5;
+}
+
+.music-pl-source-tag {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(79, 156, 255, 0.16);
+  color: #93c5fd;
+}
+
+/* Auth Modal & Playlist Picker */
+.auth-card-window {
+  width: min(430px, calc(100vw - 28px));
+  background: #121319;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.78);
+  color: #f4f4f5;
+}
+
+.auth-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.auth-eyebrow {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #60a5fa;
+  margin-bottom: 2px;
+}
+
+.auth-card-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.auth-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+
+.auth-mode-btn {
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.auth-mode-btn.active {
+  background: #23242e;
+  color: #ffffff;
+}
+
+.auth-status-banner {
+  padding: 9px 12px;
+  border-radius: 9px;
+  margin-bottom: 12px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: #bfdbfe;
+}
+
+.auth-status-banner.error {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #a1a1aa;
+  margin-top: 4px;
+}
+
+.auth-input {
+  width: 100%;
+  padding: 10px 12px !important;
+  border-radius: 10px !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: #1b1c24 !important;
+  color: #ffffff !important;
+  font-size: 0.88rem !important;
+  outline: none !important;
+}
+
+.auth-input:focus {
+  border-color: rgba(96, 165, 250, 0.65) !important;
+}
+
+.auth-code-input {
+  text-align: center;
+  font-size: 1.35rem !important;
+  font-weight: 800;
+  letter-spacing: 0.35em;
+}
+
+.auth-submit-btn {
+  margin-top: 8px;
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: 10px;
+  border: none;
+  background: #3b82f6;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.auth-submit-btn:hover {
+  background: #2563eb;
+}
+
+.auth-secondary-btn {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e4e4e7;
+  font-weight: 600;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.auth-verify-note {
+  margin: 4px 0 8px;
+  font-size: 0.82rem;
+  color: #a1a1aa;
+  line-height: 1.45;
+}
+
+.auth-verify-actions {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.auth-link-btn {
+  border: none;
+  background: transparent;
+  color: #60a5fa;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.auth-profile-badge {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  margin-bottom: 10px;
+}
+
+.auth-profile-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-profile-name {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.auth-profile-email {
+  font-size: 0.78rem;
+  color: #a1a1aa;
+}
+
+.auth-profile-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pl-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+
+.pl-picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f4f4f5;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pl-picker-item:hover {
+  background: rgba(79, 156, 255, 0.14);
+  border-color: rgba(79, 156, 255, 0.45);
+}
+
+.pl-quick-create-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 @media (max-width: 860px) {
   .music-player-bar {
     grid-template-columns: 1fr;
