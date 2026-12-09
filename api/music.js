@@ -623,10 +623,34 @@ async function findDirectAudioStream(title, artist, duration = 0) {
   return saavnUrl || audiusUrl || "";
 }
 
+async function fetchInvidiousAudioFormatUrl(videoId) {
+  if (!videoId) return "";
+  try {
+    const res = await fetch(
+      `https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}?local=true&fields=adaptiveFormats`,
+      {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+        signal: AbortSignal.timeout(4800),
+      },
+    );
+    if (!res.ok) return "";
+    const info = await res.json();
+    const fmts = (info?.adaptiveFormats || []).filter((f) => f?.url && String(f.type || "").includes("audio"));
+    const best =
+      fmts.find((f) => String(f.itag) === "140") ||
+      fmts.find((f) => String(f.type || "").includes("audio/mp4")) ||
+      fmts[0];
+    return best?.url || "";
+  } catch (_) {
+    return "";
+  }
+}
+
 async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
   const cleanTitle = String(title || "").trim();
   const cleanArtist = String(artist || "").trim();
-  const coreTitle = stripSongDecorations(cleanTitle) || cleanTitle;
+  const baseTitle = stripMovieFromTag(cleanTitle) || cleanTitle;
+  const coreTitle = stripSongDecorations(baseTitle) || baseTitle;
   const primaryArtist = cleanArtist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]?.trim() || cleanArtist;
   const ytmQuery = `${primaryArtist} ${coreTitle}`.trim();
   if (!ytmQuery) return { youtubeIds: [], x8rrStreamUrl: "", directStreamUrl: "" };
@@ -694,7 +718,10 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
 
   const verified = [...scored.values()].sort((a, b) => b.score - a.score);
   const youtubeIds = verified.slice(0, 6).map((x) => x.videoId);
-  const directStreamUrl = directRes.status === "fulfilled" ? (directRes.value || "") : "";
+  let directStreamUrl = directRes.status === "fulfilled" ? (directRes.value || "") : "";
+  if (!directStreamUrl && youtubeIds[0]) {
+    directStreamUrl = await fetchInvidiousAudioFormatUrl(youtubeIds[0]);
+  }
 
   const x8rrStreamUrl =
     X8RR_MUSIC_BASE && youtubeIds[0]

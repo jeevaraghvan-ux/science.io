@@ -33,12 +33,14 @@
   <script>
     // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=168').catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=171', { updateViaCache: 'none' }).then(reg => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
     }
   </script>
   <!-- Firebase Official JavaScript Client (Realtime Cloud Firestore Sync) -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+  <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
 </head>
 <body>
   <!-- Fluid Magnetic Cursor Elements -->
@@ -1784,6 +1786,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=170.0"></script>
+  <script src="app.js?v=171.0"></script>
 </body>
 </html>

@@ -3406,7 +3406,14 @@ class BackgroundMusicManager {
 
     // Auto-start on first user interaction if not explicitly muted
     if (!this.isMuted) {
-      const startOnInteraction = () => {
+      const startOnInteraction = (ev) => {
+        const mp = window.app?.musicPlayer;
+        const inMusicDrawer = Boolean(ev?.target?.closest?.("#music-player-section"));
+        if (inMusicDrawer || mp?.isPlaying || (mp && mp.mode !== "idle")) {
+          this.hasStarted = true;
+          cleanupListeners();
+          return;
+        }
         if (!this.hasStarted && !this.isMuted) {
           this.play(false);
         }
@@ -15036,9 +15043,69 @@ class SkienceOfflineVault {
     this.plStoreName = "playlists";
     this.LEASE_MS = 30 * 24 * 60 * 60 * 1000; // 30-day YT Music style offline check-in
     this.dbPromise = null;
+    this.initPromise = null;
+    this.isReady = false;
     this.metaMap = new Map();
+    this.signatureMap = new Map();
+    this.blobUrlMap = new Map();
     this.playlistMap = new Map();
     this.activeBlobUrl = "";
+  }
+
+  getSignatureKey(track) {
+    if (!track || typeof track === "string") return "";
+    const clean = (s, isArtist = false) => {
+      let t = String(s || "").toLowerCase();
+      t = t.replace(/[\(\[\{][^)\]}]*?(official|video|audio|lyric|lyrics|visualizer|explicit|clean|version|feat\.?|ft\.?|from|hd|hq|4k)[^)\]}]*[\)\]\}]/gi, " ");
+      t = t.replace(/\s*[-•–—]\s*(from\s+["“].*?["”]|from\s+[^-–—]+|(tamil|hindi|telugu|malayalam|kannada|punjabi|english)\b.*)/gi, " ");
+      t = t.replace(/\b(feat\.?|ft\.?|featuring)\b.*$/i, " ");
+      if (isArtist) {
+        t = t.split(/\s*[,&\/×x]\s*|\s+and\s+/i)[0] || t;
+      }
+      return t.replace(/[^\p{L}\p{N}]+/gu, "").trim();
+    };
+    const titlePart = clean(track.title, false);
+    const artistPart = clean(track.artist, true);
+    if (!titlePart) return "";
+    return `${titlePart}|${artistPart}`;
+  }
+
+  normalizeAudioBlob(blob, fallbackMime = "audio/mp4") {
+    if (!(blob instanceof Blob)) return null;
+    if (blob.type && blob.type.startsWith("audio/")) return blob;
+    const mime = fallbackMime && String(fallbackMime).startsWith("audio/") ? fallbackMime : "audio/mp4";
+    return new Blob([blob], { type: mime });
+  }
+
+  setCachedBlobUrl(idKey, blob, mimeType) {
+    const key = String(idKey || "");
+    if (!key || !(blob instanceof Blob)) return "";
+    const normalized = this.normalizeAudioBlob(blob, mimeType);
+    if (!normalized) return "";
+    const prev = this.blobUrlMap.get(key);
+    if (prev) {
+      try { URL.revokeObjectURL(prev); } catch (_) {}
+    }
+    const url = URL.createObjectURL(normalized);
+    this.blobUrlMap.set(key, url);
+    return url;
+  }
+
+  resolveIdKey(trackOrId) {
+    if (!trackOrId) return "";
+    if (typeof trackOrId !== "object") {
+      const k = String(trackOrId);
+      return this.metaMap.has(k) ? k : "";
+    }
+    if (trackOrId.id && this.metaMap.has(String(trackOrId.id))) {
+      return String(trackOrId.id);
+    }
+    const sig = this.getSignatureKey(trackOrId);
+    if (sig && this.signatureMap.has(sig)) {
+      const mapped = this.signatureMap.get(sig);
+      if (this.metaMap.has(mapped)) return mapped;
+    }
+    return "";
   }
 
   openDb() {
@@ -15066,46 +15133,76 @@ class SkienceOfflineVault {
   }
 
   async init() {
-    const db = await this.openDb();
-    if (!db) return [];
-    return new Promise((resolve) => {
-      try {
-        const storeNames = db.objectStoreNames.contains(this.plStoreName)
-          ? [this.storeName, this.plStoreName]
-          : [this.storeName];
-        const tx = db.transaction(storeNames, "readonly");
-        tx.objectStore(this.storeName).getAll().onsuccess = (ev) => {
-          this.metaMap.clear();
-          const rows = Array.isArray(ev.target.result) ? ev.target.result : [];
-          rows.forEach((rec) => {
-            if (!rec?.id) return;
-            const { blob, ...meta } = rec;
-            this.metaMap.set(String(rec.id), meta);
-          });
-        };
-        if (storeNames.includes(this.plStoreName)) {
-          tx.objectStore(this.plStoreName).getAll().onsuccess = (ev) => {
-            this.playlistMap.clear();
-            const pls = Array.isArray(ev.target.result) ? ev.target.result : [];
-            pls.forEach((pl) => {
-              if (pl?.id) this.playlistMap.set(String(pl.id), pl);
+    if (this.isReady) return this.listTracks();
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      const db = await this.openDb();
+      if (!db) {
+        this.isReady = true;
+        return [];
+      }
+      return new Promise((resolve) => {
+        try {
+          const storeNames = db.objectStoreNames.contains(this.plStoreName)
+            ? [this.storeName, this.plStoreName]
+            : [this.storeName];
+          const tx = db.transaction(storeNames, "readonly");
+          tx.objectStore(this.storeName).getAll().onsuccess = (ev) => {
+            this.metaMap.clear();
+            this.signatureMap.clear();
+            const rows = Array.isArray(ev.target.result) ? ev.target.result : [];
+            rows.forEach((rec) => {
+              if (!rec?.id) return;
+              const idKey = String(rec.id);
+              const { blob, ...meta } = rec;
+              this.metaMap.set(idKey, meta);
+              const sig = this.getSignatureKey(meta);
+              if (sig && !this.signatureMap.has(sig)) {
+                this.signatureMap.set(sig, idKey);
+              }
+              if (blob instanceof Blob && !this.blobUrlMap.has(idKey)) {
+                this.setCachedBlobUrl(idKey, blob, meta.mimeType);
+              }
             });
           };
+          if (storeNames.includes(this.plStoreName)) {
+            tx.objectStore(this.plStoreName).getAll().onsuccess = (ev) => {
+              this.playlistMap.clear();
+              const pls = Array.isArray(ev.target.result) ? ev.target.result : [];
+              pls.forEach((pl) => {
+                if (pl?.id) this.playlistMap.set(String(pl.id), pl);
+              });
+            };
+          }
+          tx.oncomplete = () => {
+            this.isReady = true;
+            resolve(this.listTracks());
+          };
+          tx.onerror = () => {
+            this.isReady = true;
+            resolve(this.listTracks());
+          };
+        } catch (_) {
+          this.isReady = true;
+          resolve([]);
         }
-        tx.oncomplete = () => resolve(this.listTracks());
-        tx.onerror = () => resolve(this.listTracks());
-      } catch (_) {
-        resolve([]);
-      }
-    });
+      });
+    })();
+    return this.initPromise;
   }
 
-  has(trackId) {
-    return trackId ? this.metaMap.has(String(trackId)) : false;
+  has(trackOrId) {
+    return Boolean(this.resolveIdKey(trackOrId));
   }
 
-  getTrackMeta(trackId) {
-    return trackId ? this.metaMap.get(String(trackId)) || null : null;
+  getTrackMeta(trackOrId) {
+    const key = this.resolveIdKey(trackOrId);
+    return key ? this.metaMap.get(key) || null : null;
+  }
+
+  getBlobUrlSync(trackOrId) {
+    const key = this.resolveIdKey(trackOrId);
+    return key ? this.blobUrlMap.get(key) || "" : "";
   }
 
   listTracks() {
@@ -15219,6 +15316,126 @@ class SkienceOfflineVault {
     });
   }
 
+  async fetchInvidiousClientUrl(videoId) {
+    const vid = String(videoId || "").trim();
+    if (!vid || !/^[a-zA-Z0-9_-]{11}$/.test(vid)) return "";
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
+    try {
+      const res = await fetch(
+        `https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(vid)}?local=true&fields=adaptiveFormats,formatStreams`,
+        ctrl ? { signal: ctrl.signal } : undefined
+      );
+      if (!res.ok) return "";
+      const data = await res.json();
+      const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
+      const audioOnly = formats
+        .filter((f) => f && f.url && String(f.type || "").startsWith("audio/"))
+        .sort((a, b) => {
+          const aMp4 = String(a.type || "").includes("audio/mp4") ? 1 : 0;
+          const bMp4 = String(b.type || "").includes("audio/mp4") ? 1 : 0;
+          if (aMp4 !== bMp4) return bMp4 - aMp4;
+          return (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0);
+        });
+      if (audioOnly.length) return audioOnly[0].url;
+      const fallback = (Array.isArray(data?.formatStreams) ? data.formatStreams : []).find((f) => f && f.url);
+      return fallback?.url || "";
+    } catch (_) {
+      return "";
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      return await fetch(url, ctrl ? { ...options, signal: ctrl.signal } : options);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  isHtmlBytes(buf) {
+    if (!buf || buf.byteLength < 5) return false;
+    try {
+      const head = new TextDecoder("utf-8", { fatal: false }).decode(buf.slice(0, 64)).trim().toLowerCase();
+      return head.startsWith("<!doctype") || head.startsWith("<html") || head.startsWith("<?xml");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async fetchRangeChunks(url) {
+    const CHUNK = 512 * 1024;
+    const MAX_BYTES = 40 * 1024 * 1024;
+    const chunks = [];
+    let offset = 0;
+    let totalBytes = 0;
+    let detectedType = "audio/mp4";
+
+    while (offset < MAX_BYTES) {
+      const headers = { Range: `bytes=${offset}-${offset + CHUNK - 1}` };
+      let res = await this.fetchWithTimeout(url, { headers }, 18000);
+      if (res.status === 429 || res.status === 503) {
+        await new Promise((r) => setTimeout(r, 600));
+        res = await this.fetchWithTimeout(url, { headers }, 18000);
+      }
+      if (!res.ok && res.status !== 206) {
+        throw new Error(`Download failed (HTTP ${res.status})`);
+      }
+
+      if (res.status === 200) {
+        const buf = await res.arrayBuffer();
+        if (this.isHtmlBytes(buf) || buf.byteLength < 4096) {
+          throw new Error("Downloaded audio was incomplete.");
+        }
+        return this.normalizeAudioBlob(new Blob([buf]), res.headers.get("content-type") || "audio/mp4");
+      }
+
+      const chunk = await res.arrayBuffer();
+      if (!chunk || chunk.byteLength === 0) break;
+      if (chunks.length === 0) {
+        if (this.isHtmlBytes(chunk)) throw new Error("Server returned HTML instead of audio.");
+        const ct = res.headers.get("content-type") || "";
+        if (ct.startsWith("audio/")) detectedType = ct;
+      }
+
+      const cr = res.headers.get("content-range") || "";
+      const m = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
+      if (m) totalBytes = Number(m[1]) || totalBytes;
+
+      chunks.push(chunk);
+      offset += chunk.byteLength;
+      if (totalBytes && offset >= totalBytes) break;
+      if (!totalBytes && chunk.byteLength < CHUNK) break;
+    }
+
+    const totalLen = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+    if (totalLen < 4096) throw new Error("Downloaded audio was incomplete.");
+    return this.normalizeAudioBlob(new Blob(chunks, { type: detectedType }), detectedType);
+  }
+
+  async fetchAudioBlobSmart(url) {
+    const useRangeDirectly = url.includes("videoplayback") || url.includes("yt.chocolatemoo53.com");
+    if (useRangeDirectly) {
+      return this.fetchRangeChunks(url);
+    }
+    const res = await this.fetchWithTimeout(url, {}, 20000);
+    if (res.status === 403 || res.status === 416) {
+      return this.fetchRangeChunks(url);
+    }
+    if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("text/html")) throw new Error("Server returned HTML instead of audio.");
+    const buf = await res.arrayBuffer();
+    if (this.isHtmlBytes(buf) || buf.byteLength < 4096) {
+      throw new Error("Downloaded audio was incomplete.");
+    }
+    return this.normalizeAudioBlob(new Blob([buf]), ct || "audio/mpeg");
+  }
+
   async downloadPlaylist(pl, onProgress, resolveStreamFn = null) {
     if (!pl || !pl.id) throw new Error("Invalid playlist.");
     const tracks = (Array.isArray(pl.tracks) ? pl.tracks : []).filter((t) => t && t.id);
@@ -15227,26 +15444,47 @@ class SkienceOfflineVault {
     let processed = 0;
 
     const processTrack = async (tr) => {
-      if (this.has(tr.id)) {
-        savedTracks.push(this.getTrackMeta(tr.id) || tr);
+      const existing = this.getTrackMeta(tr);
+      if (existing) {
+        savedTracks.push(existing);
         processed++;
         onProgress?.(processed, tracks.length, tr);
         return;
       }
+
       let directUrl = tr.streamUrl || tr.x8rrStreamUrl || tr.directStreamUrl || "";
+      let resolved = null;
       if (!directUrl && typeof resolveStreamFn === "function") {
         try {
-          const resolved = await resolveStreamFn(tr);
+          resolved = await resolveStreamFn(tr);
           directUrl = resolved?.x8rrStreamUrl || resolved?.directStreamUrl || "";
         } catch (_) {}
       }
+
+      const fallbackVid = tr.videoId || resolved?.youtubeIds?.[0] || "";
+      if (!directUrl && fallbackVid) {
+        directUrl = await this.fetchInvidiousClientUrl(fallbackVid);
+      }
+
+      let savedMeta = null;
       if (directUrl) {
         try {
-          const meta = await this.saveRemoteTrack(tr, directUrl);
-          savedTracks.push(meta);
-        } catch (_) {
-          skippedYouTubeCount++;
+          savedMeta = await this.saveRemoteTrack(tr, directUrl);
+        } catch (_) {}
+      }
+
+      // If server-returned URL expired/failed from browser IP, retry once via client Invidious lookup
+      if (!savedMeta && fallbackVid) {
+        const freshUrl = await this.fetchInvidiousClientUrl(fallbackVid);
+        if (freshUrl && freshUrl !== directUrl) {
+          try {
+            savedMeta = await this.saveRemoteTrack(tr, freshUrl);
+          } catch (_) {}
         }
+      }
+
+      if (savedMeta) {
+        savedTracks.push(savedMeta);
       } else {
         skippedYouTubeCount++;
       }
@@ -15254,9 +15492,9 @@ class SkienceOfflineVault {
       onProgress?.(processed, tracks.length, tr);
     };
 
-    // Process 4 tracks concurrently so large playlists resolve & download quickly
-    for (let i = 0; i < tracks.length; i += 4) {
-      await Promise.all(tracks.slice(i, i + 4).map(processTrack));
+    // Process 3 tracks concurrently so large worldwide playlists resolve & download reliably
+    for (let i = 0; i < tracks.length; i += 3) {
+      await Promise.all(tracks.slice(i, i + 3).map(processTrack));
     }
 
     if (!savedTracks.length) {
@@ -15290,13 +15528,21 @@ class SkienceOfflineVault {
   async putRecord(record) {
     const db = await this.openDb();
     if (!db) throw new Error("Offline storage is unavailable in this browser.");
+    const normalizedBlob = this.normalizeAudioBlob(record?.blob, record?.mimeType);
+    const storedRecord = normalizedBlob ? { ...record, blob: normalizedBlob, mimeType: normalizedBlob.type } : record;
     return new Promise((resolve, reject) => {
       try {
         const tx = db.transaction(this.storeName, "readwrite");
-        tx.objectStore(this.storeName).put(record);
+        tx.objectStore(this.storeName).put(storedRecord);
         tx.oncomplete = () => {
-          const { blob, ...meta } = record;
-          this.metaMap.set(String(record.id), meta);
+          const { blob, ...meta } = storedRecord;
+          const idKey = String(storedRecord.id);
+          this.metaMap.set(idKey, meta);
+          const sig = this.getSignatureKey(meta);
+          if (sig) this.signatureMap.set(sig, idKey);
+          if (blob instanceof Blob) {
+            this.setCachedBlobUrl(idKey, blob, meta.mimeType);
+          }
           resolve(meta);
         };
         tx.onerror = () => reject(tx.error || new Error("Failed to save offline track."));
@@ -15306,10 +15552,23 @@ class SkienceOfflineVault {
     });
   }
 
-  async deleteTrack(trackId) {
-    const key = String(trackId || "");
-    const db = await this.openDb();
+  async deleteTrack(trackOrId) {
+    const key = this.resolveIdKey(trackOrId) || String(trackOrId?.id || trackOrId || "");
+    if (!key) return;
+    const prevMeta = this.metaMap.get(key);
     this.metaMap.delete(key);
+    if (prevMeta) {
+      const sig = this.getSignatureKey(prevMeta);
+      if (sig && this.signatureMap.get(sig) === key) {
+        this.signatureMap.delete(sig);
+      }
+    }
+    const prevBlobUrl = this.blobUrlMap.get(key);
+    if (prevBlobUrl) {
+      try { URL.revokeObjectURL(prevBlobUrl); } catch (_) {}
+      this.blobUrlMap.delete(key);
+    }
+    const db = await this.openDb();
     if (!db) return;
     return new Promise((resolve) => {
       try {
@@ -15323,8 +15582,11 @@ class SkienceOfflineVault {
     });
   }
 
-  async getObjectUrl(trackId) {
-    const key = String(trackId || "");
+  async getObjectUrl(trackOrId) {
+    const key = this.resolveIdKey(trackOrId) || String(trackOrId?.id || trackOrId || "");
+    if (!key) return "";
+    const existing = this.blobUrlMap.get(key);
+    if (existing) return existing;
     const db = await this.openDb();
     if (!db) return "";
     return new Promise((resolve) => {
@@ -15334,11 +15596,7 @@ class SkienceOfflineVault {
         req.onsuccess = () => {
           const rec = req.result;
           if (!rec?.blob) return resolve("");
-          if (this.activeBlobUrl) {
-            try { URL.revokeObjectURL(this.activeBlobUrl); } catch (_) {}
-          }
-          this.activeBlobUrl = URL.createObjectURL(rec.blob);
-          resolve(this.activeBlobUrl);
+          resolve(this.setCachedBlobUrl(key, rec.blob, rec.mimeType));
         };
         req.onerror = () => resolve("");
       } catch (_) {
@@ -15348,17 +15606,15 @@ class SkienceOfflineVault {
   }
 
   async saveRemoteTrack(track, streamUrl) {
-    const url = streamUrl || track?.streamUrl || track?.x8rrStreamUrl;
+    const url = streamUrl || track?.streamUrl || track?.x8rrStreamUrl || track?.directStreamUrl;
     if (!track?.id || !url) throw new Error("No direct audio stream available for offline download.");
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
-    const blob = await res.blob();
-    if (!blob || blob.size < 2048) throw new Error("Downloaded audio was incomplete.");
+    const blob = await this.fetchAudioBlobSmart(url);
+    if (!blob || blob.size < 4096) throw new Error("Downloaded audio was incomplete.");
 
     let coverData = track.cover || "";
     if (coverData && coverData.startsWith("http")) {
       try {
-        const cRes = await fetch(coverData);
+        const cRes = await this.fetchWithTimeout(coverData, {}, 8000);
         if (cRes.ok) {
           const cBlob = await cRes.blob();
           if (cBlob.size < 350000) {
@@ -15384,7 +15640,7 @@ class SkienceOfflineVault {
       source: track.source || "offline",
       streamType: "mp3",
       explicit: Boolean(track.explicit),
-      mimeType: blob.type || "audio/mpeg",
+      mimeType: blob.type || "audio/mp4",
       blob,
       savedAt: now,
       checkedInAt: now,
@@ -15539,11 +15795,29 @@ class SkienceMusicPlayer {
   refreshOfflineRowBadges() {
     document.querySelectorAll("#music-player-section .music-track-row .music-dl-btn").forEach((btn) => {
       const row = btn.closest(".music-track-row");
-      const cached = this.offlineVault.has(row?.dataset?.trackId);
+      const cached = this.offlineVault.has({
+        id: row?.dataset?.trackId,
+        title: row?.dataset?.trackTitle || "",
+        artist: row?.dataset?.trackArtist || ""
+      });
       btn.classList.toggle("cached", cached);
       btn.textContent = cached ? "✓" : "↓";
       btn.title = cached ? "Saved offline (click to remove)" : "Save for offline playback";
     });
+  }
+
+  async resolveOfflineStreamCandidate(track) {
+    let directUrl = track?.streamUrl || track?.x8rrStreamUrl || track?.directStreamUrl || "";
+    let resolved = null;
+    if (!directUrl) {
+      resolved = await this.resolveTrackCached({ ...track, videoId: "" });
+      directUrl = resolved?.x8rrStreamUrl || resolved?.directStreamUrl || "";
+    }
+    const fallbackVid = track?.videoId || resolved?.youtubeIds?.[0] || "";
+    if (!directUrl && fallbackVid) {
+      directUrl = await this.offlineVault.fetchInvidiousClientUrl(fallbackVid);
+    }
+    return { directUrl, fallbackVid };
   }
 
   openDrawer() {
@@ -16132,7 +16406,9 @@ class SkienceMusicPlayer {
       row.classList.add("active");
     }
     row.dataset.trackId = track.id;
-    const isCachedOffline = this.offlineVault.has(track.id);
+    row.dataset.trackTitle = track.title || "";
+    row.dataset.trackArtist = track.artist || "";
+    const isCachedOffline = this.offlineVault.has(track);
     const canDownloadOffline = track.source !== "local";
     row.innerHTML = `
       <img class="music-track-thumb" src="${escapeHtml(track.cover)}" alt="" loading="lazy" onerror="this.style.opacity='0'" />
@@ -16156,29 +16432,34 @@ class SkienceMusicPlayer {
     const dlBtn = row.querySelector(".music-dl-btn");
     dlBtn?.addEventListener("click", async (e) => {
       e.stopPropagation();
-      if (this.offlineVault.has(track.id)) {
-        await this.offlineVault.deleteTrack(track.id);
+      if (this.offlineVault.has(track)) {
+        await this.offlineVault.deleteTrack(track);
         this.refreshOfflineRowBadges();
         if (this.currentView === "library") this.renderLibrary();
+        if (this.currentView === "downloads") this.renderDownloads();
         return;
       }
       dlBtn.textContent = "…";
       dlBtn.disabled = true;
       try {
-        let directUrl = track.streamUrl || track.x8rrStreamUrl || track.directStreamUrl || "";
+        const { directUrl, fallbackVid } = await this.resolveOfflineStreamCandidate(track);
         if (!directUrl) {
-          const resolved = await this.resolveTrackCached(track);
-          directUrl = resolved?.x8rrStreamUrl || resolved?.directStreamUrl || "";
-        }
-        if (!directUrl) {
-          dlBtn.textContent = "YT";
-          dlBtn.title = "YouTube stream only (requires Wi-Fi unless stream server is connected)";
+          dlBtn.textContent = "N/A";
+          dlBtn.title = "Offline audio stream unavailable for this track right now";
           setTimeout(() => { dlBtn.textContent = "↓"; }, 1400);
           return;
         }
-        await this.offlineVault.saveRemoteTrack(track, directUrl);
+        try {
+          await this.offlineVault.saveRemoteTrack(track, directUrl);
+        } catch (err) {
+          if (!fallbackVid) throw err;
+          const retryUrl = await this.offlineVault.fetchInvidiousClientUrl(fallbackVid);
+          if (!retryUrl || retryUrl === directUrl) throw err;
+          await this.offlineVault.saveRemoteTrack(track, retryUrl);
+        }
         this.refreshOfflineRowBadges();
         if (this.currentView === "library") this.renderLibrary();
+        if (this.currentView === "downloads") this.renderDownloads();
       } catch (_) {
         dlBtn.textContent = "!";
         setTimeout(() => { dlBtn.textContent = "↓"; }, 1200);
@@ -16445,7 +16726,7 @@ class SkienceMusicPlayer {
         ...(this.browseData?.freshMp3 || []),
         ...this.library.saved,
         ...this.library.recent
-      ].filter((t) => t && (t.streamType === "mp3" && t.streamUrl) && !this.offlineVault.has(t.id));
+      ].filter((t) => t && (t.streamType === "mp3" && t.streamUrl) && !this.offlineVault.has(t));
       if (!candidates.length) {
         if (statusEl) statusEl.textContent = "All available direct MP3 tracks are already saved offline.";
         return;
@@ -16723,13 +17004,13 @@ class SkienceMusicPlayer {
 
       let msg = "";
       if (res.savedCount > 0) {
-        msg = `Downloaded ${res.savedCount} MP3 track${res.savedCount === 1 ? "" : "s"} from "${pl.name}" (30-day check-in active).`;
+        msg = `Downloaded ${res.savedCount} track${res.savedCount === 1 ? "" : "s"} from "${pl.name}" (30-day check-in active).`;
         if (res.skippedYouTubeCount > 0) {
-          msg += ` Skipped ${res.skippedYouTubeCount} YouTube-only track${res.skippedYouTubeCount === 1 ? "" : "s"} (require Wi-Fi).`;
+          msg += ` Skipped ${res.skippedYouTubeCount} unavailable track${res.skippedYouTubeCount === 1 ? "" : "s"}.`;
         }
       } else {
         msg = res.skippedYouTubeCount > 0
-          ? `"${pl.name}" only contains YouTube-stream tracks — YouTube blocks offline downloads without a stream server. Use Free Full MP3 Streams or + Import Local MP3 / M4A for offline listening.`
+          ? `Could not download tracks from "${pl.name}" right now. Try again shortly or + Import Local MP3 / M4A.`
           : `"${pl.name}" has no tracks to download yet.`;
       }
       this._lastOfflineStatus = msg;
@@ -16745,9 +17026,14 @@ class SkienceMusicPlayer {
     }
   }
 
-  renderDownloads() {
+  async renderDownloads() {
     const box = document.getElementById("music-downloads-content");
     if (!box) return;
+    if (!this.offlineVault.isReady) {
+      box.innerHTML = `<div class="music-loading-msg">Loading offline downloads...</div>`;
+      await this.offlineVault.init();
+      if (this.currentView !== "downloads") return;
+    }
     box.innerHTML = "";
 
     const downloadedPlaylists = this.offlineVault.listPlaylists();
@@ -16843,7 +17129,10 @@ class SkienceMusicPlayer {
     }
   }
 
-  openDownloadedPlaylist(playlistId) {
+  async openDownloadedPlaylist(playlistId) {
+    if (!this.offlineVault.isReady) {
+      await this.offlineVault.init();
+    }
     const pl = this.offlineVault.getPlaylist(playlistId);
     if (!pl) return;
     this.navigateTo("detail");
@@ -16853,7 +17142,7 @@ class SkienceMusicPlayer {
     const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
     const expired = this.offlineVault.isPlaylistExpired(pl);
     const days = this.offlineVault.daysLeft(pl.expiresAt);
-    const ytNote = pl.skippedYouTubeCount > 0 ? ` • ${pl.skippedYouTubeCount} YouTube-only track${pl.skippedYouTubeCount === 1 ? "" : "s"} require Wi-Fi` : "";
+    const ytNote = pl.skippedYouTubeCount > 0 ? ` • ${pl.skippedYouTubeCount} unavailable track${pl.skippedYouTubeCount === 1 ? "" : "s"} skipped` : "";
     box.innerHTML = `
       <div class="music-detail-hero">
         ${cover ? `<img class="music-detail-cover" src="${escapeHtml(cover)}" alt="" onerror="this.style.opacity='0'" />` : `<div class="music-detail-cover" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#059669,#0f766e);color:#ffffff;font-size:3rem;">↓</div>`}
@@ -16881,7 +17170,10 @@ class SkienceMusicPlayer {
     });
   }
 
-  openOfflinePlaylist() {
+  async openOfflinePlaylist() {
+    if (!this.offlineVault.isReady) {
+      await this.offlineVault.init();
+    }
     this.navigateTo("detail");
     const box = document.getElementById("music-detail-content");
     if (!box) return;
@@ -17095,17 +17387,20 @@ class SkienceMusicPlayer {
       this.renderQueue();
     }
 
-    // Pause background ambient study music so tracks never overlap
-    if (typeof bgMusic !== "undefined" && bgMusic && bgMusic.audio && !bgMusic.audio.paused) {
-      bgMusic.pause();
+    // Pause background ambient study music and suppress first-click auto-start so tracks never overlap
+    if (typeof bgMusic !== "undefined" && bgMusic) {
+      bgMusic.hasStarted = true;
+      if (bgMusic.audio && !bgMusic.audio.paused) {
+        bgMusic.pause();
+      }
     }
 
     // Reset current playback targets cleanly
     this.audio.pause();
     this.stopYtPlayer();
 
-    if (this.offlineVault.has(track.id)) {
-      const offlineMeta = this.offlineVault.getTrackMeta(track.id);
+    const offlineMeta = this.offlineVault.getTrackMeta(track);
+    if (offlineMeta) {
       if (navigator.onLine === false && this.offlineVault.isTrackExpired(offlineMeta)) {
         this.mode = "idle";
         this.updateStageVisibility();
@@ -17113,15 +17408,31 @@ class SkienceMusicPlayer {
         if (artistEl) artistEl.textContent = `${track.artist || ""} • 30-day check-in required (reconnect online)`;
         return;
       }
-      const blobUrl = await this.offlineVault.getObjectUrl(track.id);
+      const syncBlobUrl = this.offlineVault.getBlobUrlSync(offlineMeta.id);
+      if (syncBlobUrl) {
+        this.mode = "audio";
+        this.updateStageVisibility();
+        this.audio.src = syncBlobUrl;
+        this.applyVolume();
+        this.audio.play().catch((err) => {
+          if (err?.name === "AbortError") return;
+          const artistEl = document.getElementById("music-np-artist");
+          if (artistEl) artistEl.textContent = `${track.artist || ""} • Click ▶ to play offline`;
+        });
+        return;
+      }
+      const blobUrl = await this.offlineVault.getObjectUrl(offlineMeta.id);
       if (token !== this._playToken || this.currentTrack?.id !== track.id) return;
       if (blobUrl) {
         this.mode = "audio";
         this.updateStageVisibility();
         this.audio.src = blobUrl;
-        this.audio.currentTime = 0;
         this.applyVolume();
-        this.audio.play().catch(() => {});
+        this.audio.play().catch((err) => {
+          if (err?.name === "AbortError") return;
+          const artistEl = document.getElementById("music-np-artist");
+          if (artistEl) artistEl.textContent = `${track.artist || ""} • Click ▶ to play offline`;
+        });
         return;
       }
     }
@@ -17130,7 +17441,7 @@ class SkienceMusicPlayer {
       this.mode = "idle";
       this.updateStageVisibility();
       const artistEl = document.getElementById("music-np-artist");
-      if (artistEl) artistEl.textContent = `${track.artist || ""} • Offline (save MP3s or import audio files)`;
+      if (artistEl) artistEl.textContent = `${track.artist || ""} • Offline (download while online to play offline)`;
       return;
     }
 
