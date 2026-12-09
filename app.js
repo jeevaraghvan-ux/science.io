@@ -18406,20 +18406,64 @@ class SkienceAuthManager {
   constructor(app) {
     this.app = app;
     this.storageKey = "skience_auth_session_v1";
+    this.rememberPrefKey = "skience_auth_remember_pref_v1";
     this.token = "";
     this.user = null;
     this.playlists = [];
+    this.rememberMe = this.getRememberPreference();
     this.pendingEmail = "";
     this.pendingResetToken = "";
     this.pendingResetEmail = "";
+  }
+
+  getRememberPreference() {
+    try {
+      const box = document.getElementById("auth-remember-me");
+      if (box) return Boolean(box.checked);
+      const savedPref = localStorage.getItem(this.rememberPrefKey);
+      return savedPref === null ? true : savedPref === "1";
+    } catch (_) {
+      return true;
+    }
+  }
+
+  setRememberPreference(flag) {
+    this.rememberMe = Boolean(flag);
+    try {
+      localStorage.setItem(this.rememberPrefKey, this.rememberMe ? "1" : "0");
+    } catch (_) {}
+    const box = document.getElementById("auth-remember-me");
+    if (box) box.checked = this.rememberMe;
   }
 
   isSignedIn() {
     return Boolean(this.token && this.user && this.user.email);
   }
 
+  readStoredSession() {
+    try {
+      const fromLocal = JSON.parse(localStorage.getItem(this.storageKey) || "null");
+      if (fromLocal && fromLocal.token && fromLocal.user) {
+        return { ...fromLocal, rememberMe: fromLocal.rememberMe !== false };
+      }
+      const fromSession = JSON.parse(sessionStorage.getItem(this.storageKey) || "null");
+      if (fromSession && fromSession.token && fromSession.user) {
+        return { ...fromSession, rememberMe: false };
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async init() {
     this.bindEvents();
+    const box = document.getElementById("auth-remember-me");
+    if (box) {
+      try {
+        const pref = localStorage.getItem(this.rememberPrefKey);
+        box.checked = pref === null ? true : pref === "1";
+        this.rememberMe = box.checked;
+      } catch (_) {}
+    }
 
     // Handle password-reset link immediately (synchronously) before any session network await
     let openedReset = false;
@@ -18441,7 +18485,7 @@ class SkienceAuthManager {
         const nextHash = hashStr ? "" : (window.location.hash || "");
         const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${nextHash}`;
         window.history.replaceState({}, document.title, cleanUrl);
-        if (this.isSignedIn() || localStorage.getItem(this.storageKey)) {
+        if (this.isSignedIn() || localStorage.getItem(this.storageKey) || sessionStorage.getItem(this.storageKey)) {
           this.clearSession();
         }
         this.openModal("reset", "Enter your new password below.");
@@ -18455,21 +18499,33 @@ class SkienceAuthManager {
     }
 
     try {
-      const saved = JSON.parse(localStorage.getItem(this.storageKey) || "null");
+      const saved = this.readStoredSession();
       if (saved && saved.token && saved.user) {
         this.token = saved.token;
         this.user = saved.user;
+        this.rememberMe = Boolean(saved.rememberMe);
         try {
           const cachedPls = JSON.parse(localStorage.getItem(`skience_playlists_cache_${this.user.uid}`) || "null");
           if (Array.isArray(cachedPls)) this.playlists = cachedPls;
         } catch (_) {}
         this.updateAccountBadges();
+        if (this.app?.musicPlayer?.currentView === "library") {
+          this.app.musicPlayer.renderLibrary();
+        }
+
+        if (navigator.onLine === false) {
+          return;
+        }
+
         const meRes = await fetch("/api/auth?action=me", {
           headers: { Authorization: `Bearer ${this.token}` }
         });
         if (meRes.ok) {
           const data = await meRes.json();
           if (data?.user) this.user = data.user;
+          if (data?.token) {
+            this.saveSession(data.token, this.user, Boolean(saved.rememberMe));
+          }
           await this.loadPlaylists();
         } else if (meRes.status === 401) {
           this.clearSession();
@@ -18479,11 +18535,20 @@ class SkienceAuthManager {
     this.updateAccountBadges();
   }
 
-  saveSession(token, user) {
+  saveSession(token, user, rememberMe = this.getRememberPreference()) {
     this.token = token;
     this.user = user;
+    const shouldRemember = Boolean(rememberMe);
+    this.setRememberPreference(shouldRemember);
+    const payload = JSON.stringify({ token, user, rememberMe: shouldRemember });
     try {
-      localStorage.setItem(this.storageKey, JSON.stringify({ token, user }));
+      if (shouldRemember) {
+        localStorage.setItem(this.storageKey, payload);
+        sessionStorage.removeItem(this.storageKey);
+      } else {
+        sessionStorage.setItem(this.storageKey, payload);
+        localStorage.removeItem(this.storageKey);
+      }
     } catch (_) {}
     this.updateAccountBadges();
   }
@@ -18494,6 +18559,7 @@ class SkienceAuthManager {
     this.playlists = [];
     try {
       localStorage.removeItem(this.storageKey);
+      sessionStorage.removeItem(this.storageKey);
     } catch (_) {}
     this.updateAccountBadges();
     if (this.app?.musicPlayer?.currentView === "library") {
@@ -18629,17 +18695,23 @@ class SkienceAuthManager {
     document.getElementById("auth-forgot-back-btn")?.addEventListener("click", () => this.setMode("signin"));
     document.getElementById("auth-reset-back-btn")?.addEventListener("click", () => this.setMode("signin"));
 
+    document.getElementById("auth-remember-me")?.addEventListener("change", (e) => {
+      this.setRememberPreference(Boolean(e.target.checked));
+    });
+
     document.getElementById("auth-signin-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const email = document.getElementById("auth-signin-email")?.value?.trim();
       const password = document.getElementById("auth-signin-password")?.value || "";
+      const rememberMe = Boolean(document.getElementById("auth-remember-me")?.checked ?? true);
+      this.setRememberPreference(rememberMe);
       const btn = document.getElementById("auth-signin-submit");
       if (btn) btn.disabled = true;
       try {
         const res = await fetch("/api/auth?action=signin", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password })
+          body: JSON.stringify({ email, password, rememberMe })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -18650,7 +18722,7 @@ class SkienceAuthManager {
           }
           throw new Error(data.error || "Sign in failed.");
         }
-        this.saveSession(data.token, data.user);
+        this.saveSession(data.token, data.user, rememberMe);
         await this.loadPlaylists();
         if (this.app?.musicPlayer?.currentView === "library") {
           this.app.musicPlayer.renderLibrary();
@@ -18701,7 +18773,7 @@ class SkienceAuthManager {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Invalid verification code.");
-        this.saveSession(data.token, data.user);
+        this.saveSession(data.token, data.user, this.getRememberPreference());
         await this.loadPlaylists();
         if (this.app?.musicPlayer?.currentView === "library") {
           this.app.musicPlayer.renderLibrary();
@@ -18798,7 +18870,7 @@ class SkienceAuthManager {
         if (!res.ok) throw new Error(data.error || "Could not reset password.");
         this.pendingResetToken = "";
         this.pendingResetEmail = "";
-        this.saveSession(data.token, data.user);
+        this.saveSession(data.token, data.user, this.getRememberPreference());
         await this.loadPlaylists();
         if (this.app?.musicPlayer?.currentView === "library") {
           this.app.musicPlayer.renderLibrary();

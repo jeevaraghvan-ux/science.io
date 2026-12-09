@@ -27,13 +27,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=90.0">
+  <link rel="stylesheet" href="ios27.css?v=91.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
     // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=172', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=173', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});
       }).catch(() => {});
     }
@@ -1675,7 +1675,11 @@
             <svg class="eye-off hidden" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l12 12"/><path d="M6.6 3.8A6.5 6.5 0 0 1 8 3.6c4.3 0 6.8 4.4 6.8 4.4a12 12 0 0 1-2 2.5"/><path d="M4.1 5.2A12.4 12.4 0 0 0 1.2 8s2.5 4.4 6.8 4.4c1.3 0 2.4-.4 3.4-1"/></svg>
           </button>
         </div>
-        <div class="auth-verify-actions" style="justify-content: flex-end; margin-top: 2px;">
+        <div class="auth-verify-actions auth-signin-options">
+          <label class="auth-remember-label" for="auth-remember-me">
+            <input type="checkbox" id="auth-remember-me" checked />
+            <span>Remember me</span>
+          </label>
           <button type="button" class="auth-link-btn" id="auth-forgot-link">Forgot password?</button>
         </div>
         <button type="submit" class="auth-submit-btn" id="auth-signin-submit">Sign In</button>
@@ -1793,6 +1797,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=172.0"></script>
+  <script src="app.js?v=173.0"></script>
 </body>
 </html>

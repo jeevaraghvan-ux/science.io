@@ -86,12 +86,15 @@ function hashOtp(code, salt) {
   return crypto.createHash("sha256").update(`${String(code)}:${String(salt)}`).digest("hex");
 }
 
-function issueSessionToken(user) {
+function issueSessionToken(user, remember = true) {
+  const isRemembered = remember !== false;
+  const ttlMs = isRemembered ? 365 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
   const payload = {
     uid: user.uid,
     email: user.email,
     name: user.name || user.email.split("@")[0],
-    exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    rem: isRemembered,
+    exp: Date.now() + ttlMs,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("base64url");
@@ -116,7 +119,12 @@ function verifySessionToken(reqOrToken) {
   try {
     const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
     if (!payload?.uid || !payload?.email || Number(payload.exp) < Date.now()) return null;
-    return { uid: payload.uid, email: payload.email, name: payload.name || payload.email.split("@")[0] };
+    return {
+      uid: payload.uid,
+      email: payload.email,
+      name: payload.name || payload.email.split("@")[0],
+      rem: payload.rem !== false,
+    };
   } catch (_) {
     return null;
   }
@@ -258,7 +266,11 @@ async function handleRequest(req, res) {
     if (req.method === "GET" && action === "me") {
       const user = verifySessionToken(req);
       if (!user) return res.status(401).json({ error: "Not signed in" });
-      return res.status(200).json({ user });
+      return res.status(200).json({
+        user: { uid: user.uid, email: user.email, name: user.name },
+        token: issueSessionToken(user, user.rem),
+        rememberMe: user.rem,
+      });
     }
 
     if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
@@ -360,8 +372,9 @@ async function handleRequest(req, res) {
       delete userDoc.otpExpiresAt;
       await writeSupaDoc(docId, userDoc);
 
+      const rememberMe = body.rememberMe !== false;
       const user = { uid: userDoc.uid, email: userDoc.email, name: userDoc.name };
-      return res.status(200).json({ success: true, token: issueSessionToken(user), user });
+      return res.status(200).json({ success: true, token: issueSessionToken(user, rememberMe), user, rememberMe });
     }
 
     if (act === "signin") {
@@ -379,8 +392,9 @@ async function handleRequest(req, res) {
         });
       }
 
+      const rememberMe = body.rememberMe !== false;
       const user = { uid: userDoc.uid, email: userDoc.email, name: userDoc.name };
-      return res.status(200).json({ success: true, token: issueSessionToken(user), user });
+      return res.status(200).json({ success: true, token: issueSessionToken(user, rememberMe), user, rememberMe });
     }
 
     if (act === "forgot-password") {
@@ -459,8 +473,9 @@ async function handleRequest(req, res) {
       delete userDoc.otpExpiresAt;
       await writeSupaDoc(docId, userDoc);
 
+      const rememberMe = body.rememberMe !== false;
       const user = { uid: userDoc.uid, email: userDoc.email, name: userDoc.name };
-      return res.status(200).json({ success: true, token: issueSessionToken(user), user });
+      return res.status(200).json({ success: true, token: issueSessionToken(user, rememberMe), user, rememberMe });
     }
 
     return res.status(400).json({ error: `Unknown auth action: ${act}` });
