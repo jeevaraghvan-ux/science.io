@@ -27,13 +27,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=89.0">
+  <link rel="stylesheet" href="ios27.css?v=90.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
     // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=171', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=172', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});
       }).catch(() => {});
     }
@@ -660,6 +660,7 @@
               <span>downloads</span>
             </button>
             <span class="music-offline-pill hidden" id="music-offline-pill" title="No internet connection — playing saved offline audio">Offline</span>
+            <span class="music-sync-pill hidden" id="music-sync-pill" title="Smart Auto-Offline background sync"></span>
           </div>
           <input type="file" id="music-local-import-input" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac" multiple class="hidden" />
 
@@ -697,10 +698,13 @@
             <div class="music-section-block">
               <div class="music-section-header">
                 <h3 class="music-section-title">top hits</h3>
-                <button type="button" class="music-play-all-btn" id="music-play-all-hits">
-                  <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><polygon points="3.5 2 13.5 8 3.5 14"/></svg>
-                  <span>play all</span>
-                </button>
+                <div class="music-dl-banner-actions">
+                  <button type="button" class="auth-secondary-btn" id="music-dl-all-hits" style="padding:5px 11px;font-size:0.75rem;">↓ download all</button>
+                  <button type="button" class="music-play-all-btn" id="music-play-all-hits">
+                    <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><polygon points="3.5 2 13.5 8 3.5 14"/></svg>
+                    <span>play all</span>
+                  </button>
+                </div>
               </div>
               <div class="music-hits-grid" id="music-top-hits-grid">
                 <div class="music-loading-msg">Loading top hits...</div>
@@ -710,10 +714,13 @@
             <div class="music-section-block" id="music-mp3-block">
               <div class="music-section-header">
                 <h3 class="music-section-title">free full mp3 streams</h3>
-                <button type="button" class="music-play-all-btn" id="music-play-all-mp3">
-                  <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><polygon points="3.5 2 13.5 8 3.5 14"/></svg>
-                  <span>play all</span>
-                </button>
+                <div class="music-dl-banner-actions">
+                  <button type="button" class="auth-secondary-btn" id="music-dl-all-mp3" style="padding:5px 11px;font-size:0.75rem;">↓ download all</button>
+                  <button type="button" class="music-play-all-btn" id="music-play-all-mp3">
+                    <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><polygon points="3.5 2 13.5 8 3.5 14"/></svg>
+                    <span>play all</span>
+                  </button>
+                </div>
               </div>
               <div class="music-hits-grid" id="music-mp3-grid"></div>
             </div>
@@ -1786,6 +1793,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=171.0"></script>
+  <script src="app.js?v=172.0"></script>
 </body>
 </html>

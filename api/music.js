@@ -627,15 +627,17 @@ async function fetchInvidiousAudioFormatUrl(videoId) {
   if (!videoId) return "";
   try {
     const res = await fetch(
-      `https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}?local=true&fields=adaptiveFormats`,
+      `https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}?local=true`,
       {
-        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" },
         signal: AbortSignal.timeout(4800),
       },
     );
     if (!res.ok) return "";
     const info = await res.json();
-    const fmts = (info?.adaptiveFormats || []).filter((f) => f?.url && String(f.type || "").includes("audio"));
+    const fmts = (info?.adaptiveFormats || []).filter(
+      (f) => f?.url && String(f.type || "").includes("audio") && !/^https?:\/\/yt-comp/i.test(String(f.url))
+    );
     const best =
       fmts.find((f) => String(f.itag) === "140") ||
       fmts.find((f) => String(f.type || "").includes("audio/mp4")) ||

@@ -15155,6 +15155,8 @@ class SkienceOfflineVault {
               if (!rec?.id) return;
               const idKey = String(rec.id);
               const { blob, ...meta } = rec;
+              if (meta.byteSize == null && blob instanceof Blob) meta.byteSize = blob.size;
+              if (!meta.lastAccessedAt) meta.lastAccessedAt = meta.savedAt || 0;
               this.metaMap.set(idKey, meta);
               const sig = this.getSignatureKey(meta);
               if (sig && !this.signatureMap.has(sig)) {
@@ -15207,6 +15209,54 @@ class SkienceOfflineVault {
 
   listTracks() {
     return [...this.metaMap.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  }
+
+  touchTrack(trackOrId) {
+    const key = this.resolveIdKey(trackOrId);
+    if (!key) return;
+    const meta = this.metaMap.get(key);
+    if (meta) meta.lastAccessedAt = Date.now();
+  }
+
+  getStorageStats() {
+    let totalBytes = 0;
+    let autoCount = 0;
+    let pinnedCount = 0;
+    for (const m of this.metaMap.values()) {
+      totalBytes += Number(m?.byteSize || 0);
+      if (m?.autoCached && !m?.pinned && m?.source !== "local") autoCount++;
+      else pinnedCount++;
+    }
+    return {
+      trackCount: this.metaMap.size,
+      autoCount,
+      pinnedCount,
+      totalBytes
+    };
+  }
+
+  async enforceAutoCacheLimit(maxAutoTracks = 250, maxBytes = 1536 * 1024 * 1024, protectedKeys = new Set()) {
+    const isProtected = (m) => {
+      if (!m) return true;
+      if (m.pinned || !m.autoCached || m.source === "local") return true;
+      if (protectedKeys.has(String(m.id))) return true;
+      const sig = this.getSignatureKey(m);
+      return Boolean(sig && protectedKeys.has(sig));
+    };
+
+    let stats = this.getStorageStats();
+    const candidates = [...this.metaMap.values()]
+      .filter((m) => !isProtected(m))
+      .sort((a, b) => (a.lastAccessedAt || a.savedAt || 0) - (b.lastAccessedAt || b.savedAt || 0));
+
+    let autoRemaining = candidates.length;
+    let totalBytes = stats.totalBytes;
+    while (candidates.length && (autoRemaining > maxAutoTracks || totalBytes > maxBytes)) {
+      const victim = candidates.shift();
+      autoRemaining--;
+      totalBytes -= Number(victim?.byteSize || 0);
+      if (victim?.id) await this.deleteTrack(victim.id);
+    }
   }
 
   hasPlaylist(playlistId) {
@@ -15319,32 +15369,39 @@ class SkienceOfflineVault {
   async fetchInvidiousClientUrl(videoId) {
     const vid = String(videoId || "").trim();
     if (!vid || !/^[a-zA-Z0-9_-]{11}$/.test(vid)) return "";
-    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
-    try {
-      const res = await fetch(
-        `https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(vid)}?local=true&fields=adaptiveFormats,formatStreams`,
-        ctrl ? { signal: ctrl.signal } : undefined
-      );
-      if (!res.ok) return "";
-      const data = await res.json();
-      const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
-      const audioOnly = formats
-        .filter((f) => f && f.url && String(f.type || "").startsWith("audio/"))
-        .sort((a, b) => {
-          const aMp4 = String(a.type || "").includes("audio/mp4") ? 1 : 0;
-          const bMp4 = String(b.type || "").includes("audio/mp4") ? 1 : 0;
-          if (aMp4 !== bMp4) return bMp4 - aMp4;
-          return (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0);
-        });
-      if (audioOnly.length) return audioOnly[0].url;
-      const fallback = (Array.isArray(data?.formatStreams) ? data.formatStreams : []).find((f) => f && f.url);
-      return fallback?.url || "";
-    } catch (_) {
-      return "";
-    } finally {
-      if (timer) clearTimeout(timer);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 11000) : null;
+      try {
+        const res = await fetch(
+          `https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(vid)}?local=true`,
+          ctrl ? { signal: ctrl.signal } : undefined
+        );
+        if (!res.ok) {
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 450));
+          continue;
+        }
+        const data = await res.json();
+        const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
+        const audioOnly = formats
+          .filter((f) => f && f.url && String(f.type || "").startsWith("audio/") && !/^https?:\/\/yt-comp/i.test(String(f.url)))
+          .sort((a, b) => {
+            const a140 = String(a.itag) === "140" ? 2 : (String(a.type || "").includes("audio/mp4") ? 1 : 0);
+            const b140 = String(b.itag) === "140" ? 2 : (String(b.type || "").includes("audio/mp4") ? 1 : 0);
+            if (a140 !== b140) return b140 - a140;
+            return (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0);
+          });
+        if (audioOnly.length) return audioOnly[0].url;
+        const fallback = (Array.isArray(data?.formatStreams) ? data.formatStreams : [])
+          .find((f) => f && f.url && !/^https?:\/\/yt-comp/i.test(String(f.url)));
+        if (fallback?.url) return fallback.url;
+      } catch (_) {
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 450));
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     }
+    return "";
   }
 
   async fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
@@ -15377,11 +15434,22 @@ class SkienceOfflineVault {
 
     while (offset < MAX_BYTES) {
       const headers = { Range: `bytes=${offset}-${offset + CHUNK - 1}` };
-      let res = await this.fetchWithTimeout(url, { headers }, 18000);
-      if (res.status === 429 || res.status === 503) {
-        await new Promise((r) => setTimeout(r, 600));
-        res = await this.fetchWithTimeout(url, { headers }, 18000);
+      let res = null;
+      let lastErr = null;
+      for (let retry = 0; retry < 3; retry++) {
+        try {
+          res = await this.fetchWithTimeout(url, { headers }, 18000);
+          if (res.status === 429 || res.status === 503 || res.status === 502) {
+            await new Promise((r) => setTimeout(r, 550 * (retry + 1)));
+            continue;
+          }
+          break;
+        } catch (err) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 550 * (retry + 1)));
+        }
       }
+      if (!res) throw lastErr || new Error("Chunk download timed out.");
       if (!res.ok && res.status !== 206) {
         throw new Error(`Download failed (HTTP ${res.status})`);
       }
@@ -15436,14 +15504,36 @@ class SkienceOfflineVault {
     return this.normalizeAudioBlob(new Blob([buf]), ct || "audio/mpeg");
   }
 
+  async saveTrackWithRetry(track, directUrl, fallbackVids = [], opts = {}) {
+    if (directUrl) {
+      try {
+        return await this.saveRemoteTrack(track, directUrl, opts);
+      } catch (_) {}
+    }
+    const vidList = [...new Set(
+      (Array.isArray(fallbackVids) ? fallbackVids : [fallbackVids])
+        .map((v) => String(v || "").trim())
+        .filter((v) => /^[a-zA-Z0-9_-]{11}$/.test(v))
+    )];
+    for (const vid of vidList.slice(0, 3)) {
+      const freshUrl = await this.fetchInvidiousClientUrl(vid);
+      if (!freshUrl || freshUrl === directUrl) continue;
+      try {
+        return await this.saveRemoteTrack(track, freshUrl, opts);
+      } catch (_) {}
+    }
+    throw new Error("No direct audio stream available for offline download.");
+  }
+
   async downloadPlaylist(pl, onProgress, resolveStreamFn = null) {
     if (!pl || !pl.id) throw new Error("Invalid playlist.");
     const tracks = (Array.isArray(pl.tracks) ? pl.tracks : []).filter((t) => t && t.id);
     const savedTracks = [];
+    const retryQueue = [];
     let skippedYouTubeCount = 0;
     let processed = 0;
 
-    const processTrack = async (tr) => {
+    const processTrack = async (tr, allowRetryQueue = true) => {
       const existing = this.getTrackMeta(tr);
       if (existing) {
         savedTracks.push(existing);
@@ -15461,40 +15551,51 @@ class SkienceOfflineVault {
         } catch (_) {}
       }
 
-      const fallbackVid = tr.videoId || resolved?.youtubeIds?.[0] || "";
-      if (!directUrl && fallbackVid) {
-        directUrl = await this.fetchInvidiousClientUrl(fallbackVid);
-      }
+      const fallbackVids = [
+        tr.videoId,
+        ...(Array.isArray(resolved?.youtubeIds) ? resolved.youtubeIds : [])
+      ].filter(Boolean);
 
       let savedMeta = null;
-      if (directUrl) {
+      if (directUrl || fallbackVids.length) {
         try {
-          savedMeta = await this.saveRemoteTrack(tr, directUrl);
+          savedMeta = await this.saveTrackWithRetry(tr, directUrl, fallbackVids, { pinned: true, autoCached: false });
         } catch (_) {}
-      }
-
-      // If server-returned URL expired/failed from browser IP, retry once via client Invidious lookup
-      if (!savedMeta && fallbackVid) {
-        const freshUrl = await this.fetchInvidiousClientUrl(fallbackVid);
-        if (freshUrl && freshUrl !== directUrl) {
-          try {
-            savedMeta = await this.saveRemoteTrack(tr, freshUrl);
-          } catch (_) {}
-        }
       }
 
       if (savedMeta) {
         savedTracks.push(savedMeta);
+        processed++;
+        onProgress?.(processed, tracks.length, tr);
+      } else if (allowRetryQueue && (directUrl || fallbackVids.length)) {
+        retryQueue.push({ tr, directUrl, fallbackVids });
+      } else {
+        skippedYouTubeCount++;
+        processed++;
+        onProgress?.(processed, tracks.length, tr);
+      }
+    };
+
+    // Process 2 tracks at a time with slight pacing so large playlists avoid rate limits
+    for (let i = 0; i < tracks.length; i += 2) {
+      await Promise.all(tracks.slice(i, i + 2).map((t) => processTrack(t, true)));
+      if (i + 2 < tracks.length) await new Promise((r) => setTimeout(r, 90));
+    }
+
+    // Sequential 1-by-1 rescue pass for any tracks that hit transient throttles
+    for (const item of retryQueue) {
+      await new Promise((r) => setTimeout(r, 350));
+      let rescued = null;
+      try {
+        rescued = await this.saveTrackWithRetry(item.tr, "", item.fallbackVids, { pinned: true, autoCached: false });
+      } catch (_) {}
+      if (rescued) {
+        savedTracks.push(rescued);
       } else {
         skippedYouTubeCount++;
       }
       processed++;
-      onProgress?.(processed, tracks.length, tr);
-    };
-
-    // Process 3 tracks concurrently so large worldwide playlists resolve & download reliably
-    for (let i = 0; i < tracks.length; i += 3) {
-      await Promise.all(tracks.slice(i, i + 3).map(processTrack));
+      onProgress?.(processed, tracks.length, item.tr);
     }
 
     if (!savedTracks.length) {
@@ -15529,7 +15630,20 @@ class SkienceOfflineVault {
     const db = await this.openDb();
     if (!db) throw new Error("Offline storage is unavailable in this browser.");
     const normalizedBlob = this.normalizeAudioBlob(record?.blob, record?.mimeType);
-    const storedRecord = normalizedBlob ? { ...record, blob: normalizedBlob, mimeType: normalizedBlob.type } : record;
+    const now = Date.now();
+    const storedRecord = normalizedBlob
+      ? {
+          ...record,
+          blob: normalizedBlob,
+          mimeType: normalizedBlob.type,
+          byteSize: normalizedBlob.size,
+          lastAccessedAt: record?.lastAccessedAt || now
+        }
+      : {
+          ...record,
+          byteSize: Number(record?.byteSize || 0),
+          lastAccessedAt: record?.lastAccessedAt || now
+        };
     return new Promise((resolve, reject) => {
       try {
         const tx = db.transaction(this.storeName, "readwrite");
@@ -15605,7 +15719,7 @@ class SkienceOfflineVault {
     });
   }
 
-  async saveRemoteTrack(track, streamUrl) {
+  async saveRemoteTrack(track, streamUrl, opts = {}) {
     const url = streamUrl || track?.streamUrl || track?.x8rrStreamUrl || track?.directStreamUrl;
     if (!track?.id || !url) throw new Error("No direct audio stream available for offline download.");
     const blob = await this.fetchAudioBlobSmart(url);
@@ -15641,8 +15755,12 @@ class SkienceOfflineVault {
       streamType: "mp3",
       explicit: Boolean(track.explicit),
       mimeType: blob.type || "audio/mp4",
+      byteSize: blob.size,
+      autoCached: Boolean(opts.autoCached),
+      pinned: Boolean(opts.pinned),
       blob,
       savedAt: now,
+      lastAccessedAt: now,
       checkedInAt: now,
       expiresAt: now + this.LEASE_MS
     });
@@ -15743,8 +15861,265 @@ class SkienceMusicPlayer {
     this._pickerTrack = null;
     this.sessionKey = "skience_music_session_v1";
     this.browseCacheKey = "skience_music_browse_cache_v1";
+    this.albumCacheKey = "skience_music_album_cache_v1";
+    this.autoOfflineKey = "skience_auto_offline_v1";
+    this.autoOfflineConfig = this.loadAutoOfflineConfig();
+    this._autoCacheQueue = [];
+    this._autoCacheRunning = false;
+    this._autoCacheInFlight = new Set();
+    this._autoCacheFailed = new Map();
+    this._autoCacheDoneThisBatch = 0;
+    this._visitSyncTimer = null;
     this.offlineVault = new SkienceOfflineVault();
     this.library = this.loadLibrary();
+  }
+
+  loadAutoOfflineConfig() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.autoOfflineKey) || "{}");
+      return {
+        enabled: raw.enabled !== false,
+        maxAutoTracks: Math.max(50, Math.min(1000, Number(raw.maxAutoTracks) || 250))
+      };
+    } catch (_) {
+      return { enabled: true, maxAutoTracks: 250 };
+    }
+  }
+
+  saveAutoOfflineConfig() {
+    try {
+      localStorage.setItem(this.autoOfflineKey, JSON.stringify(this.autoOfflineConfig));
+    } catch (_) {}
+  }
+
+  setAutoOfflineEnabled(enabled) {
+    this.autoOfflineConfig.enabled = Boolean(enabled);
+    this.saveAutoOfflineConfig();
+    if (!this.autoOfflineConfig.enabled) {
+      this._autoCacheQueue = [];
+      this._autoCacheDoneThisBatch = 0;
+      this.updateSyncPill("");
+    } else {
+      this.scheduleVisitAutoSync(true);
+    }
+    if (this.currentView === "downloads") this.renderDownloads();
+  }
+
+  formatBytes(bytes) {
+    const b = Math.max(0, Number(bytes) || 0);
+    if (b < 1024 * 1024) return `${Math.round(b / 1024)} KB`;
+    if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  getProtectedOfflineKeys() {
+    const keys = new Set();
+    const addTrack = (t) => {
+      if (!t) return;
+      if (t.id) keys.add(String(t.id));
+      const sig = this.offlineVault.getSignatureKey(t);
+      if (sig) keys.add(sig);
+    };
+    (this.library.saved || []).forEach(addTrack);
+    (this.app?.authManager?.playlists || []).forEach((pl) => (pl?.tracks || []).forEach(addTrack));
+    (this.offlineVault.listPlaylists() || []).forEach((pl) => (pl?.tracks || []).forEach(addTrack));
+    if (this.currentTrack) addTrack(this.currentTrack);
+    return keys;
+  }
+
+  updateSyncPill(text = "") {
+    const pill = document.getElementById("music-sync-pill");
+    if (!pill) return;
+    if (!text) {
+      pill.textContent = "";
+      pill.classList.add("hidden");
+      return;
+    }
+    pill.textContent = text;
+    pill.classList.remove("hidden");
+  }
+
+  getAutoCacheTrackKey(track) {
+    if (!track) return "";
+    return this.offlineVault.getSignatureKey(track) || String(track.id || "");
+  }
+
+  queueAutoCache(tracks, { priority = "normal", pinned = false } = {}) {
+    if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
+    const list = Array.isArray(tracks) ? tracks : [tracks];
+    const now = Date.now();
+    let added = false;
+
+    for (const tr of list) {
+      if (!tr || !tr.id || tr.source === "local") continue;
+      if (this.offlineVault.has(tr)) continue;
+      const key = this.getAutoCacheTrackKey(tr);
+      if (!key || this._autoCacheInFlight.has(key)) continue;
+      const retryAfter = this._autoCacheFailed.get(key) || 0;
+      if (retryAfter > now) continue;
+
+      const existingIdx = this._autoCacheQueue.findIndex((item) => item.key === key);
+      if (existingIdx >= 0) {
+        if (priority === "high" && this._autoCacheQueue[existingIdx].priority !== "high") {
+          const [existing] = this._autoCacheQueue.splice(existingIdx, 1);
+          existing.priority = "high";
+          existing.pinned = existing.pinned || pinned;
+          existing.track = { ...existing.track, ...tr };
+          this._autoCacheQueue.unshift(existing);
+        }
+        continue;
+      }
+
+      if (this._autoCacheQueue.length >= 200 && priority !== "high") continue;
+      const entry = { key, track: tr, priority, pinned: Boolean(pinned) };
+      if (priority === "high") {
+        const firstNormalIdx = this._autoCacheQueue.findIndex((item) => item.priority !== "high");
+        if (firstNormalIdx < 0) this._autoCacheQueue.push(entry);
+        else this._autoCacheQueue.splice(firstNormalIdx, 0, entry);
+      } else {
+        this._autoCacheQueue.push(entry);
+      }
+      added = true;
+    }
+
+    if (added) this.processAutoCacheQueue();
+  }
+
+  async processAutoCacheQueue() {
+    if (this._autoCacheRunning) return;
+    if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
+    this._autoCacheRunning = true;
+
+    try {
+      await this.offlineVault.init();
+      while (this._autoCacheQueue.length > 0 && this.autoOfflineConfig?.enabled && navigator.onLine !== false) {
+        const item = this._autoCacheQueue.shift();
+        if (!item || this.offlineVault.has(item.track)) {
+          this._autoCacheDoneThisBatch++;
+          continue;
+        }
+
+        const totalLeft = this._autoCacheDoneThisBatch + this._autoCacheQueue.length + 1;
+        this.updateSyncPill(`Auto-sync ${Math.min(this._autoCacheDoneThisBatch + 1, totalLeft)}/${totalLeft}`);
+        this._autoCacheInFlight.add(item.key);
+
+        try {
+          const { directUrl, fallbackVids } = await this.resolveOfflineStreamCandidate(item.track);
+          if (directUrl || fallbackVids.length) {
+            await this.offlineVault.saveTrackWithRetry(item.track, directUrl, fallbackVids, {
+              autoCached: !item.pinned,
+              pinned: item.pinned
+            });
+            await this.offlineVault.enforceAutoCacheLimit(
+              this.autoOfflineConfig.maxAutoTracks,
+              1536 * 1024 * 1024,
+              this.getProtectedOfflineKeys()
+            );
+            this.refreshOfflineRowBadges();
+            if (this.currentView === "downloads") this.renderDownloads();
+            if (this.currentView === "library") this.renderLibrary();
+          } else {
+            this._autoCacheFailed.set(item.key, Date.now() + 5 * 60 * 1000);
+          }
+        } catch (_) {
+          this._autoCacheFailed.set(item.key, Date.now() + 5 * 60 * 1000);
+        } finally {
+          this._autoCacheInFlight.delete(item.key);
+          this._autoCacheDoneThisBatch++;
+        }
+
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    } finally {
+      this._autoCacheRunning = false;
+      this._autoCacheDoneThisBatch = 0;
+      this.updateSyncPill("");
+    }
+  }
+
+  getAllEverySongCandidates() {
+    const seen = new Set();
+    const out = [];
+    const addList = (arr, limit = 9999) => {
+      if (!Array.isArray(arr)) return;
+      for (const tr of arr.slice(0, limit)) {
+        if (!tr || !tr.id || tr.source === "local") continue;
+        const k = this.getAutoCacheTrackKey(tr);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        out.push(tr);
+      }
+    };
+    addList(this.library.saved);
+    (this.app?.authManager?.playlists || []).forEach((pl) => addList(pl?.tracks));
+    addList(this.library.recent);
+    addList(this.browseData?.freshMp3);
+    addList(this.browseData?.topHits);
+    return out;
+  }
+
+  scheduleVisitAutoSync(immediate = false) {
+    if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
+    clearTimeout(this._visitSyncTimer);
+    this._visitSyncTimer = setTimeout(() => {
+      if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
+      const pinnedTracks = [...(this.library.saved || [])];
+      const userPlaylists = Array.isArray(this.app?.authManager?.playlists) ? this.app.authManager.playlists : [];
+      userPlaylists.forEach((pl) => {
+        if (Array.isArray(pl?.tracks)) pinnedTracks.push(...pl.tracks.slice(0, 80));
+      });
+      if (pinnedTracks.length) {
+        this.queueAutoCache(pinnedTracks, { priority: "normal", pinned: true });
+      }
+
+      const autoTracks = [
+        ...(this.library.recent || []).slice(0, 20),
+        ...(this.browseData?.freshMp3 || []).slice(0, 15),
+        ...(this.browseData?.topHits || []).slice(0, 25)
+      ];
+      if (autoTracks.length) {
+        this.queueAutoCache(autoTracks, { priority: "normal", pinned: false });
+      }
+    }, immediate ? 80 : 1200);
+  }
+
+  readAlbumDetailStore() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.albumCacheKey) || "{}");
+      return raw && typeof raw === "object" ? raw : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  saveAlbumDetailCache(albumId, data) {
+    if (!albumId || !data?.album || !Array.isArray(data?.tracks)) return;
+    try {
+      const store = this.readAlbumDetailStore();
+      store[String(albumId)] = { ...data, cachedAt: Date.now() };
+      const keys = Object.keys(store);
+      if (keys.length > 40) {
+        keys
+          .sort((a, b) => (store[a]?.cachedAt || 0) - (store[b]?.cachedAt || 0))
+          .slice(0, keys.length - 40)
+          .forEach((k) => delete store[k]);
+      }
+      localStorage.setItem(this.albumCacheKey, JSON.stringify(store));
+    } catch (_) {}
+  }
+
+  getAlbumDetailCache(albumId) {
+    if (!albumId) return null;
+    const store = this.readAlbumDetailStore();
+    return store[String(albumId)] || store[String(albumId).replace(/^tidal:/, "")] || null;
+  }
+
+  getAllCachedAlbums() {
+    const store = this.readAlbumDetailStore();
+    return Object.entries(store).map(([id, entry]) => ({
+      ...(entry?.album || {}),
+      id: entry?.album?.id || id
+    })).filter((a) => a && a.title);
   }
 
   init() {
@@ -15758,13 +16133,19 @@ class SkienceMusicPlayer {
     window.addEventListener("online", () => {
       this.syncNetworkUi();
       this.performOnlineCheckIn();
+      this.scheduleVisitAutoSync();
     });
     window.addEventListener("offline", () => {
       this.syncNetworkUi();
+      this._autoCacheQueue = [];
+      this.updateSyncPill("");
       if (this.currentView === "downloads") this.renderDownloads();
     });
     this.offlineVault.init().then(() => {
-      if (navigator.onLine !== false) this.performOnlineCheckIn();
+      if (navigator.onLine !== false) {
+        this.performOnlineCheckIn();
+        this.scheduleVisitAutoSync();
+      }
       if (this.currentView === "library") this.renderLibrary();
       if (this.currentView === "downloads") this.renderDownloads();
       this.refreshOfflineRowBadges();
@@ -15813,11 +16194,85 @@ class SkienceMusicPlayer {
       resolved = await this.resolveTrackCached({ ...track, videoId: "" });
       directUrl = resolved?.x8rrStreamUrl || resolved?.directStreamUrl || "";
     }
-    const fallbackVid = track?.videoId || resolved?.youtubeIds?.[0] || "";
-    if (!directUrl && fallbackVid) {
-      directUrl = await this.offlineVault.fetchInvidiousClientUrl(fallbackVid);
+    const fallbackVids = [
+      track?.videoId,
+      ...(Array.isArray(resolved?.youtubeIds) ? resolved.youtubeIds : [])
+    ].filter(Boolean);
+    return { directUrl, fallbackVids };
+  }
+
+  async downloadTracksBatch(tracks, { label = "songs", triggerBtn = null, statusEl = null } = {}) {
+    const list = (Array.isArray(tracks) ? tracks : []).filter((t) => t && t.id && t.source !== "local");
+    const pending = list.filter((t) => !this.offlineVault.has(t));
+    if (!pending.length) {
+      const msg = list.length ? `All ${list.length} ${label} are already saved offline!` : `No tracks to download.`;
+      this._lastOfflineStatus = msg;
+      if (statusEl) statusEl.textContent = msg;
+      return { savedCount: 0, skippedCount: 0 };
     }
-    return { directUrl, fallbackVid };
+    if (navigator.onLine === false) {
+      const msg = "Connect to Wi-Fi / internet first to download tracks offline.";
+      this._lastOfflineStatus = msg;
+      if (statusEl) statusEl.textContent = msg;
+      return { savedCount: 0, skippedCount: pending.length };
+    }
+
+    const prevText = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.classList.add("busy");
+    }
+
+    let savedCount = 0;
+    let skippedCount = 0;
+    let done = 0;
+    const retryItems = [];
+
+    const runOne = async (tr, allowRetry = true) => {
+      try {
+        const { directUrl, fallbackVids } = await this.resolveOfflineStreamCandidate(tr);
+        if (directUrl || fallbackVids.length) {
+          await this.offlineVault.saveTrackWithRetry(tr, directUrl, fallbackVids, { pinned: true, autoCached: false });
+          savedCount++;
+          done++;
+          if (triggerBtn) triggerBtn.textContent = `Downloading ${done}/${pending.length}...`;
+          if (statusEl) statusEl.textContent = `Downloading ${label} (${done}/${pending.length})...`;
+          return;
+        }
+      } catch (_) {}
+      if (allowRetry) retryItems.push(tr);
+      else {
+        skippedCount++;
+        done++;
+        if (triggerBtn) triggerBtn.textContent = `Downloading ${done}/${pending.length}...`;
+      }
+    };
+
+    try {
+      for (let i = 0; i < pending.length; i += 2) {
+        await Promise.all(pending.slice(i, i + 2).map((t) => runOne(t, true)));
+        if (i + 2 < pending.length) await new Promise((r) => setTimeout(r, 90));
+      }
+      for (const tr of retryItems) {
+        await new Promise((r) => setTimeout(r, 350));
+        await runOne(tr, false);
+      }
+      const msg = savedCount > 0
+        ? `Downloaded ${savedCount} track${savedCount === 1 ? "" : "s"} (${label}) offline!${skippedCount ? ` ${skippedCount} unavailable.` : ""}`
+        : `Could not download tracks right now (${skippedCount} unavailable).`;
+      this._lastOfflineStatus = msg;
+      if (statusEl) statusEl.textContent = msg;
+      this.refreshOfflineRowBadges();
+      if (this.currentView === "library") this.renderLibrary();
+      if (this.currentView === "downloads") this.renderDownloads();
+      return { savedCount, skippedCount };
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.classList.remove("busy");
+        if (prevText) triggerBtn.textContent = skippedCount === 0 && savedCount > 0 ? "✓ downloaded" : prevText;
+      }
+    }
   }
 
   openDrawer() {
@@ -15953,18 +16408,28 @@ class SkienceMusicPlayer {
 
   prefetchNextTracks() {
     if (!this.queue.length || this.queueIndex < 0) return;
-    [1, 2].forEach((offset) => {
+    const upcomingToCache = [];
+    [1, 2, 3, 4, 5].forEach((offset) => {
       let idx = this.queueIndex + offset;
       if (idx >= this.queue.length) {
         if (this.repeatMode === "all") idx = idx % this.queue.length;
         else return;
       }
       const nextTrack = this.queue[idx];
-      if (!nextTrack || nextTrack.streamType === "mp3" || nextTrack.videoId) return;
-      const key = this.getResolveCacheKey(nextTrack);
-      if (this._resolvedCache.has(key) || this._prefetchPromises.has(key)) return;
-      this.resolveTrackCached(nextTrack).catch(() => {});
+      if (!nextTrack) return;
+      if (!this.offlineVault.has(nextTrack)) {
+        upcomingToCache.push(nextTrack);
+      }
+      if (offset <= 2 && nextTrack.streamType !== "mp3" && !nextTrack.videoId) {
+        const key = this.getResolveCacheKey(nextTrack);
+        if (!this._resolvedCache.has(key) && !this._prefetchPromises.has(key)) {
+          this.resolveTrackCached(nextTrack).catch(() => {});
+        }
+      }
     });
+    if (upcomingToCache.length) {
+      this.queueAutoCache(upcomingToCache, { priority: "high", pinned: false });
+    }
   }
 
   enqueueTrack(track) {
@@ -16032,6 +16497,9 @@ class SkienceMusicPlayer {
       btn.classList.toggle("saved", isNowSaved);
       btn.textContent = isNowSaved ? "♥" : "♡";
     });
+    if (isNowSaved) {
+      this.queueAutoCache([track], { priority: "high", pinned: true });
+    }
     if (this.currentView === "library") this.renderLibrary();
   }
 
@@ -16120,9 +16588,17 @@ class SkienceMusicPlayer {
       const hits = this.browseData?.topHits || [];
       if (hits.length) this.playFromList(hits, 0, { allowInitialShuffle: true });
     });
+    document.getElementById("music-dl-all-hits")?.addEventListener("click", (e) => {
+      const hits = this.browseData?.topHits || [];
+      if (hits.length) this.downloadTracksBatch(hits, { label: "Top Hits", triggerBtn: e.currentTarget });
+    });
     document.getElementById("music-play-all-mp3")?.addEventListener("click", () => {
       const mp3s = this.browseData?.freshMp3 || [];
       if (mp3s.length) this.playFromList(mp3s, 0, { allowInitialShuffle: true });
+    });
+    document.getElementById("music-dl-all-mp3")?.addEventListener("click", (e) => {
+      const mp3s = this.browseData?.freshMp3 || [];
+      if (mp3s.length) this.downloadTracksBatch(mp3s, { label: "Free MP3s", triggerBtn: e.currentTarget });
     });
 
     document.getElementById("music-btn-play")?.addEventListener("click", () => this.togglePlay());
@@ -16337,6 +16813,7 @@ class SkienceMusicPlayer {
       } catch (_) {}
       this.performOnlineCheckIn();
       this.renderBrowseData(data);
+      this.scheduleVisitAutoSync();
     } catch (_) {
       try {
         const cached = JSON.parse(localStorage.getItem(this.browseCacheKey) || "null");
@@ -16442,21 +16919,14 @@ class SkienceMusicPlayer {
       dlBtn.textContent = "…";
       dlBtn.disabled = true;
       try {
-        const { directUrl, fallbackVid } = await this.resolveOfflineStreamCandidate(track);
-        if (!directUrl) {
+        const { directUrl, fallbackVids } = await this.resolveOfflineStreamCandidate(track);
+        if (!directUrl && !fallbackVids.length) {
           dlBtn.textContent = "N/A";
           dlBtn.title = "Offline audio stream unavailable for this track right now";
           setTimeout(() => { dlBtn.textContent = "↓"; }, 1400);
           return;
         }
-        try {
-          await this.offlineVault.saveRemoteTrack(track, directUrl);
-        } catch (err) {
-          if (!fallbackVid) throw err;
-          const retryUrl = await this.offlineVault.fetchInvidiousClientUrl(fallbackVid);
-          if (!retryUrl || retryUrl === directUrl) throw err;
-          await this.offlineVault.saveRemoteTrack(track, retryUrl);
-        }
+        await this.offlineVault.saveTrackWithRetry(track, directUrl, fallbackVids, { pinned: true, autoCached: false });
         this.refreshOfflineRowBadges();
         if (this.currentView === "library") this.renderLibrary();
         if (this.currentView === "downloads") this.renderDownloads();
@@ -16504,16 +16974,99 @@ class SkienceMusicPlayer {
     });
   }
 
+  renderOfflineSearchResults(query, body) {
+    if (!body) return;
+    body.innerHTML = "";
+    const tokens = String(query || "")
+      .toLowerCase()
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const matchesTokens = (text) => {
+      if (!tokens.length) return true;
+      const hay = String(text || "").toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    };
+
+    const offlineTracks = this.offlineVault.listTracks().filter((t) =>
+      matchesTokens(`${t.title || ""} ${t.artist || ""} ${t.album || ""}`)
+    );
+
+    const catalogPool = new Map();
+    const addCatalog = (arr) => {
+      (arr || []).forEach((t) => {
+        if (!t?.id || this.offlineVault.has(t)) return;
+        const k = this.getAutoCacheTrackKey(t) || String(t.id);
+        if (!catalogPool.has(k)) catalogPool.set(k, t);
+      });
+    };
+    addCatalog(this.library.saved);
+    addCatalog(this.library.recent);
+    addCatalog(this.browseData?.freshMp3);
+    addCatalog(this.browseData?.topHits);
+    (this.app?.authManager?.playlists || []).forEach((pl) => addCatalog(pl?.tracks));
+    const offlineUnplayable = [...catalogPool.values()].filter((t) =>
+      matchesTokens(`${t.title || ""} ${t.artist || ""} ${t.album || ""}`)
+    );
+
+    const albumPool = new Map();
+    [...(this.browseData?.newReleases || []), ...this.getAllCachedAlbums()].forEach((alb) => {
+      if (!alb?.title) return;
+      const key = String(alb.id || alb.title);
+      if (!albumPool.has(key) && matchesTokens(`${alb.title} ${alb.artist || ""}`)) {
+        albumPool.set(key, alb);
+      }
+    });
+    const matchedAlbums = [...albumPool.values()];
+
+    if (!offlineTracks.length && !offlineUnplayable.length && !matchedAlbums.length) {
+      body.innerHTML = `<div class="music-loading-msg">${navigator.onLine === false ? "Offline — no saved songs or cached albums matched that search." : "Search failed. Please try again."}</div>`;
+      return;
+    }
+
+    if (offlineTracks.length) {
+      const sec = document.createElement("div");
+      sec.className = "music-section-block";
+      sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">offline ready (playable now)</h3><button type="button" class="music-play-all-btn" id="music-off-search-play">▶ play all</button></div><div class="music-hits-grid"></div>`;
+      this.renderTracksGrid(sec.querySelector(".music-hits-grid"), offlineTracks);
+      sec.querySelector("#music-off-search-play")?.addEventListener("click", () => this.playFromList(offlineTracks, 0, { allowInitialShuffle: true }));
+      body.appendChild(sec);
+    }
+
+    if (matchedAlbums.length) {
+      const sec = document.createElement("div");
+      sec.className = "music-section-block";
+      sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">cached albums</h3></div><div class="music-albums-shelf"></div>`;
+      this.renderAlbumShelf(sec.querySelector(".music-albums-shelf"), matchedAlbums);
+      body.appendChild(sec);
+    }
+
+    if (offlineUnplayable.length) {
+      const sec = document.createElement("div");
+      sec.className = "music-section-block";
+      sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">saved catalog (connect to download)</h3></div><div class="music-hits-grid"></div>`;
+      this.renderTracksGrid(sec.querySelector(".music-hits-grid"), offlineUnplayable);
+      body.appendChild(sec);
+    }
+  }
+
   async runSearch(query) {
     this.navigateTo("search");
     const heading = document.getElementById("music-search-heading");
     const body = document.getElementById("music-search-results");
     if (heading) heading.textContent = `results for "${query}"`;
-    if (body) body.innerHTML = `<div class="music-loading-msg">Searching global catalog...</div>`;
+    if (!body) return;
+
+    if (navigator.onLine === false) {
+      if (!this.offlineVault.isReady) await this.offlineVault.init();
+      this.renderOfflineSearchResults(query, body);
+      return;
+    }
+
+    body.innerHTML = `<div class="music-loading-msg">Searching global catalog...</div>`;
 
     try {
       const data = await this.api("search", { q: query });
-      if (!body) return;
       body.innerHTML = "";
 
       const songs = data.tracks || [];
@@ -16529,17 +17082,19 @@ class SkienceMusicPlayer {
       if (songs.length) {
         const sec = document.createElement("div");
         sec.className = "music-section-block";
-        sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">songs</h3><button type="button" class="music-play-all-btn" id="music-search-play-songs">▶ play all</button></div><div class="music-hits-grid"></div>`;
+        sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">songs</h3><div class="music-dl-banner-actions"><button type="button" class="auth-secondary-btn" id="music-search-dl-songs" style="padding:5px 11px;font-size:0.75rem;">↓ download all</button><button type="button" class="music-play-all-btn" id="music-search-play-songs">▶ play all</button></div></div><div class="music-hits-grid"></div>`;
         this.renderTracksGrid(sec.querySelector(".music-hits-grid"), songs);
         sec.querySelector("#music-search-play-songs")?.addEventListener("click", () => this.playFromList(songs, 0, { allowInitialShuffle: true }));
+        sec.querySelector("#music-search-dl-songs")?.addEventListener("click", (e) => this.downloadTracksBatch(songs, { label: `Search: ${query}`, triggerBtn: e.currentTarget }));
         body.appendChild(sec);
       }
 
       if (mp3s.length) {
         const sec = document.createElement("div");
         sec.className = "music-section-block";
-        sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">full mp3 tracks</h3></div><div class="music-hits-grid"></div>`;
+        sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">full mp3 tracks</h3><button type="button" class="auth-secondary-btn" id="music-search-dl-mp3s" style="padding:5px 11px;font-size:0.75rem;">↓ download all</button></div><div class="music-hits-grid"></div>`;
         this.renderTracksGrid(sec.querySelector(".music-hits-grid"), mp3s);
+        sec.querySelector("#music-search-dl-mp3s")?.addEventListener("click", (e) => this.downloadTracksBatch(mp3s, { label: `MP3 Search: ${query}`, triggerBtn: e.currentTarget }));
         body.appendChild(sec);
       }
 
@@ -16569,37 +17124,19 @@ class SkienceMusicPlayer {
         body.appendChild(sec);
       }
     } catch (_) {
-      const needle = query.toLowerCase().trim();
-      const pool = new Map();
-      const addPool = (arr) => (arr || []).forEach((t) => t?.id && !pool.has(String(t.id)) && pool.set(String(t.id), t));
-      addPool(this.offlineVault.listTracks());
-      addPool(this.library.saved);
-      addPool(this.library.recent);
-      addPool(this.browseData?.freshMp3);
-      addPool(this.browseData?.topHits);
-      (this.app?.authManager?.playlists || []).forEach((pl) => addPool(pl.tracks));
-      const matched = [...pool.values()].filter((t) =>
-        `${t.title || ""} ${t.artist || ""} ${t.album || ""}`.toLowerCase().includes(needle)
-      );
-      if (body) {
-        body.innerHTML = "";
-        if (matched.length) {
-          const sec = document.createElement("div");
-          sec.className = "music-section-block";
-          sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">saved / offline matches</h3></div><div class="music-hits-grid"></div>`;
-          this.renderTracksGrid(sec.querySelector(".music-hits-grid"), matched);
-          body.appendChild(sec);
-        } else {
-          body.innerHTML = `<div class="music-loading-msg">${navigator.onLine === false ? "Offline — no saved songs matched that search." : "Search failed. Please try again."}</div>`;
-        }
-      }
+      this.renderOfflineSearchResults(query, body);
     }
   }
 
   async playAlbumDirect(albumId) {
     try {
-      const data = await this.api("album", { id: albumId });
-      if (Array.isArray(data.tracks) && data.tracks.length) {
+      const data = navigator.onLine === false
+        ? this.getAlbumDetailCache(albumId)
+        : await this.api("album", { id: albumId }).then((d) => {
+            this.saveAlbumDetailCache(albumId, d);
+            return d;
+          }).catch(() => this.getAlbumDetailCache(albumId));
+      if (Array.isArray(data?.tracks) && data.tracks.length) {
         this.playFromList(data.tracks, 0, { allowInitialShuffle: true });
       }
     } catch (_) {}
@@ -16611,16 +17148,35 @@ class SkienceMusicPlayer {
     if (!box) return;
     box.innerHTML = `<div class="music-loading-msg">Loading album...</div>`;
     try {
-      const data = await this.api("album", { id: albumId });
+      let data = null;
+      if (navigator.onLine === false) {
+        data = this.getAlbumDetailCache(albumId);
+      } else {
+        try {
+          data = await this.api("album", { id: albumId });
+          this.saveAlbumDetailCache(albumId, data);
+        } catch (_) {
+          data = this.getAlbumDetailCache(albumId);
+        }
+      }
+      if (!data) throw new Error("Album unavailable");
       const alb = data.album || {};
       const tracks = data.tracks || [];
+      const plId = `album:${albumId}`;
+      const missingCount = tracks.filter((t) => t && !this.offlineVault.has(t)).length;
+      const dlRec = this.offlineVault.getPlaylist(plId);
+      const dlText = dlRec ? (missingCount > 0 ? `↻ Sync Missing (${missingCount})` : "✓ Downloaded") : "↓ Download Album";
       box.innerHTML = `
         <div class="music-detail-hero">
           <img class="music-detail-cover" src="${escapeHtml(alb.cover)}" alt="" onerror="this.style.opacity='0'" />
           <div>
             <h2 class="music-greeting" style="margin-bottom: 6px;">${escapeHtml(alb.title || "Album")}</h2>
             <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${escapeHtml(alb.artist || "")}${alb.year ? ` • ${escapeHtml(alb.year)}` : ""}</p>
-            <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
+              <button type="button" class="auth-secondary-btn" id="music-album-dl-btn" style="padding:7px 14px;font-size:0.8rem;">${dlText}</button>
+            </div>
+            <div class="music-lib-status" id="music-album-dl-status"></div>
           </div>
         </div>
         <div class="music-detail-list" id="music-detail-tracks"></div>
@@ -16630,8 +17186,17 @@ class SkienceMusicPlayer {
       box.querySelector("#music-detail-play-all")?.addEventListener("click", () => {
         if (tracks.length) this.playFromList(tracks, 0, { allowInitialShuffle: true });
       });
+      box.querySelector("#music-album-dl-btn")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        const statusEl = box.querySelector("#music-album-dl-status");
+        const albumPl = { id: plId, name: alb.title || "Album", cover: alb.cover || "", source: "album", tracks };
+        await this.handlePlaylistDownloadToggle(albumPl, btn, statusEl);
+        const nowMissing = tracks.filter((t) => t && !this.offlineVault.has(t)).length;
+        const updated = this.offlineVault.getPlaylist(plId);
+        if (btn) btn.textContent = updated ? (nowMissing > 0 ? `↻ Sync Missing (${nowMissing})` : "✓ Downloaded") : "↓ Download Album";
+      });
     } catch (_) {
-      box.innerHTML = `<div class="music-loading-msg">Could not load album tracks.</div>`;
+      box.innerHTML = `<div class="music-loading-msg">${navigator.onLine === false ? "Offline — open Downloads or Search to play your cached songs." : "Could not load album tracks."}</div>`;
     }
   }
 
@@ -16650,7 +17215,10 @@ class SkienceMusicPlayer {
           <img class="music-detail-cover artist-round" src="${escapeHtml(art.picture)}" alt="" onerror="this.style.opacity='0'" />
           <div>
             <h2 class="music-greeting" style="margin-bottom: 6px;">${escapeHtml(art.name || "Artist")}</h2>
-            <button type="button" class="music-play-all-btn" id="music-artist-play-all">▶ play top tracks</button>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="music-play-all-btn" id="music-artist-play-all">▶ play top tracks</button>
+              <button type="button" class="auth-secondary-btn" id="music-artist-dl-all" style="padding:7px 14px;font-size:0.8rem;">↓ download top tracks</button>
+            </div>
           </div>
         </div>
         <div class="music-section-block">
@@ -16667,6 +17235,9 @@ class SkienceMusicPlayer {
       this.renderAlbumShelf(box.querySelector("#music-artist-albums"), albums);
       box.querySelector("#music-artist-play-all")?.addEventListener("click", () => {
         if (tracks.length) this.playFromList(tracks, 0, { allowInitialShuffle: true });
+      });
+      box.querySelector("#music-artist-dl-all")?.addEventListener("click", (e) => {
+        if (tracks.length) this.downloadTracksBatch(tracks, { label: art.name || "Artist", triggerBtn: e.currentTarget });
       });
     } catch (_) {
       box.innerHTML = `<div class="music-loading-msg">Could not load artist page.</div>`;
@@ -16839,13 +17410,14 @@ class SkienceMusicPlayer {
 
       // Automatic Liked Songs Playlist Card
       const likedTracks = this.library.saved || [];
+      const likedMissing = likedTracks.filter((t) => t && !this.offlineVault.has(t)).length;
       const likedDownloaded = this.offlineVault.hasPlaylist("__liked__");
       const likedCard = document.createElement("div");
       likedCard.className = "music-album-card";
       likedCard.innerHTML = `
         <div class="music-album-cover-wrap">
           <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#4f46e5,#ec4899);color:#ffffff;font-size:2.2rem;">♥</div>
-          <button type="button" class="music-pl-card-dl ${likedDownloaded ? "cached" : ""}" title="${likedDownloaded ? "Downloaded offline (click to remove)" : "Download playlist for offline mode"}">${likedDownloaded ? "✓" : "↓"}</button>
+          <button type="button" class="music-pl-card-dl ${likedDownloaded ? (likedMissing > 0 ? "expired" : "cached") : ""}" title="${likedDownloaded ? (likedMissing > 0 ? `Sync ${likedMissing} missing song(s)` : "Downloaded offline (click to remove)") : "Download playlist for offline mode"}">${likedDownloaded ? (likedMissing > 0 ? "↻" : "✓") : "↓"}</button>
           <button type="button" class="music-album-play-badge" title="Play Liked Songs">
             <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><polygon points="4 2.5 13.5 8 4 13.5"/></svg>
           </button>
@@ -16899,12 +17471,13 @@ class SkienceMusicPlayer {
         const cover = pl.cover || pl.tracks?.[0]?.cover || "";
         const dlRec = this.offlineVault.getPlaylist(pl.id);
         const dlExpired = dlRec && this.offlineVault.isPlaylistExpired(dlRec);
+        const plMissing = (pl.tracks || []).filter((t) => t && !this.offlineVault.has(t)).length;
         const card = document.createElement("div");
         card.className = "music-album-card";
         card.innerHTML = `
           <div class="music-album-cover-wrap">
             ${cover ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(pl.name)}" loading="lazy" onerror="this.style.opacity='0'" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e293b,#0f172a);color:#93c5fd;font-size:2rem;font-weight:800;">♪</div>`}
-            <button type="button" class="music-pl-card-dl ${dlRec ? (dlExpired ? "expired" : "cached") : ""}" title="${dlRec ? "Downloaded offline (click to remove)" : "Download playlist for offline playback"}">${dlRec ? (dlExpired ? "!" : "✓") : "↓"}</button>
+            <button type="button" class="music-pl-card-dl ${dlRec ? (dlExpired || plMissing > 0 ? "expired" : "cached") : ""}" title="${dlRec ? (plMissing > 0 ? `Sync ${plMissing} missing song(s)` : "Downloaded offline (click to remove)") : "Download playlist for offline playback"}">${dlRec ? (dlExpired ? "!" : (plMissing > 0 ? "↻" : "✓")) : "↓"}</button>
             <button type="button" class="music-pl-card-del" title="Delete playlist">&times;</button>
             <button type="button" class="music-album-play-badge" title="Play playlist">
               <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><polygon points="4 2.5 13.5 8 4 13.5"/></svg>
@@ -16968,7 +17541,9 @@ class SkienceMusicPlayer {
 
   async handlePlaylistDownloadToggle(pl, triggerBtn = null, statusEl = null) {
     if (!pl) return;
-    if (this.offlineVault.hasPlaylist(pl.id)) {
+    const plTracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+    const missingCount = plTracks.filter((t) => t && !this.offlineVault.has(t)).length;
+    if (this.offlineVault.hasPlaylist(pl.id) && missingCount === 0) {
       await this.offlineVault.deletePlaylist(pl.id);
       this._lastOfflineStatus = `Removed offline download for "${pl.name}".`;
       this.refreshOfflineRowBadges();
@@ -17038,6 +17613,8 @@ class SkienceMusicPlayer {
 
     const downloadedPlaylists = this.offlineVault.listPlaylists();
     const offlineTracks = this.offlineVault.listTracks();
+    const stats = this.offlineVault.getStorageStats();
+    const autoOn = Boolean(this.autoOfflineConfig?.enabled);
     const hasExpired = downloadedPlaylists.some((p) => this.offlineVault.isPlaylistExpired(p)) ||
       offlineTracks.some((t) => this.offlineVault.isTrackExpired(t));
     const minDays = downloadedPlaylists.length
@@ -17048,15 +17625,29 @@ class SkienceMusicPlayer {
     banner.className = `music-lease-banner ${hasExpired ? "warning" : ""}`;
     if (navigator.onLine === false) {
       banner.innerHTML = `
-        <span><strong>Offline Mode</strong> • ${hasExpired ? "Some downloads expired after 30 days offline. Reconnect to the internet to renew." : `30-day check-in active (${minDays} day${minDays === 1 ? "" : "s"} left before check-in required).`}</span>
-        <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local Audio</button>
+        <span><strong>Offline Mode</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) ready • ${hasExpired ? "Some downloads expired after 30 days offline. Reconnect to renew." : `${minDays}d check-in left.`}</span>
+        <div class="music-dl-banner-actions">
+          <button type="button" class="auth-secondary-btn" id="dl-auto-toggle-btn" style="padding:6px 12px;font-size:0.78rem;">Auto-Offline: ${autoOn ? "ON" : "OFF"}</button>
+          <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local Audio</button>
+        </div>
       `;
     } else {
       banner.innerHTML = `
-        <span><strong>30-Day Check-In Active</strong> • You must reconnect to the internet at least once every 30 days to keep downloads active (${downloadedPlaylists.length ? `next check-in in ${minDays}d` : "checked in today"}).</span>
-        <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local MP3 / M4A</button>
+        <span><strong>Smart Offline Vault</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) stored • Next 30-day check-in in ${minDays}d</span>
+        <div class="music-dl-banner-actions">
+          <button type="button" class="music-play-all-btn" id="dl-sync-all-btn" style="padding:6px 12px;font-size:0.78rem;">↓ Download Every Song</button>
+          <button type="button" class="auth-secondary-btn" id="dl-auto-toggle-btn" style="padding:6px 12px;font-size:0.78rem;">Auto-Offline: ${autoOn ? "ON" : "OFF"}</button>
+          <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local MP3 / M4A</button>
+        </div>
       `;
     }
+    banner.querySelector("#dl-auto-toggle-btn")?.addEventListener("click", () => {
+      this.setAutoOfflineEnabled(!this.autoOfflineConfig?.enabled);
+    });
+    banner.querySelector("#dl-sync-all-btn")?.addEventListener("click", (e) => {
+      const all = this.getAllEverySongCandidates();
+      this.downloadTracksBatch(all, { label: "Library & Home Hits", triggerBtn: e.currentTarget });
+    });
     banner.querySelector("#dl-import-local-btn")?.addEventListener("click", () => {
       document.getElementById("music-local-import-input")?.click();
     });
@@ -17257,7 +17848,9 @@ class SkienceMusicPlayer {
     if (!box) return;
     const cover = pl.cover || pl.tracks?.[0]?.cover || "";
     const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+    const missingCount = tracks.filter((t) => t && !this.offlineVault.has(t)).length;
     const dlRec = this.offlineVault.getPlaylist(pl.id);
+    const dlLabel = dlRec ? (missingCount > 0 ? `↻ Sync Missing (${missingCount})` : "✓ Downloaded") : "↓ Download";
     box.innerHTML = `
       <div class="music-detail-hero">
         ${cover ? `<img class="music-detail-cover" src="${escapeHtml(cover)}" alt="" onerror="this.style.opacity='0'" />` : `<div class="music-detail-cover" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e293b,#0f172a);color:#93c5fd;font-size:3rem;font-weight:800;">♪</div>`}
@@ -17266,10 +17859,10 @@ class SkienceMusicPlayer {
           <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 10px;">${tracks.length} songs${pl.source && pl.source !== "skience" ? ` • Imported from ${escapeHtml(pl.source)}` : ""}</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
-            <button type="button" class="auth-secondary-btn" id="music-pl-dl-btn" style="padding:7px 14px;font-size:0.8rem;">${dlRec ? "✓ Downloaded" : "↓ Download"}</button>
+            <button type="button" class="auth-secondary-btn" id="music-pl-dl-btn" style="padding:7px 14px;font-size:0.8rem;">${dlLabel}</button>
             <button type="button" class="auth-secondary-btn" id="music-pl-delete-btn" style="padding:7px 14px;font-size:0.8rem;">Delete Playlist</button>
           </div>
-          <div class="music-lib-status" id="music-pl-dl-status">${dlRec ? `${this.offlineVault.daysLeft(dlRec.expiresAt)} days left before 30-day online check-in.` : ""}</div>
+          <div class="music-lib-status" id="music-pl-dl-status">${dlRec ? (missingCount > 0 ? `${missingCount} song(s) missing offline — click Sync Missing to download them.` : `${this.offlineVault.daysLeft(dlRec.expiresAt)} days left before 30-day online check-in.`) : ""}</div>
         </div>
       </div>
       <div class="music-detail-list" id="music-detail-tracks"></div>
@@ -17294,8 +17887,9 @@ class SkienceMusicPlayer {
       const btn = e.currentTarget;
       const statusEl = box.querySelector("#music-pl-dl-status");
       await this.handlePlaylistDownloadToggle(pl, btn, statusEl);
+      const nowMissing = tracks.filter((t) => t && !this.offlineVault.has(t)).length;
       const updated = this.offlineVault.getPlaylist(pl.id);
-      if (btn) btn.textContent = updated ? "✓ Downloaded" : "↓ Download";
+      if (btn) btn.textContent = updated ? (nowMissing > 0 ? `↻ Sync Missing (${nowMissing})` : "✓ Downloaded") : "↓ Download";
     });
     box.querySelector("#music-pl-delete-btn")?.addEventListener("click", async () => {
       await auth.deletePlaylist(pl.id);
@@ -17408,6 +18002,7 @@ class SkienceMusicPlayer {
         if (artistEl) artistEl.textContent = `${track.artist || ""} • 30-day check-in required (reconnect online)`;
         return;
       }
+      this.offlineVault.touchTrack(offlineMeta.id);
       const syncBlobUrl = this.offlineVault.getBlobUrlSync(offlineMeta.id);
       if (syncBlobUrl) {
         this.mode = "audio";
@@ -17419,6 +18014,7 @@ class SkienceMusicPlayer {
           const artistEl = document.getElementById("music-np-artist");
           if (artistEl) artistEl.textContent = `${track.artist || ""} • Click ▶ to play offline`;
         });
+        if (navigator.onLine !== false) this.prefetchNextTracks();
         return;
       }
       const blobUrl = await this.offlineVault.getObjectUrl(offlineMeta.id);
@@ -17433,6 +18029,7 @@ class SkienceMusicPlayer {
           const artistEl = document.getElementById("music-np-artist");
           if (artistEl) artistEl.textContent = `${track.artist || ""} • Click ▶ to play offline`;
         });
+        if (navigator.onLine !== false) this.prefetchNextTracks();
         return;
       }
     }
@@ -17452,6 +18049,7 @@ class SkienceMusicPlayer {
       this.audio.currentTime = 0;
       this.applyVolume();
       this.audio.play().catch(() => {});
+      this.queueAutoCache([track], { priority: "high", pinned: false });
       this.prefetchNextTracks();
       return;
     }
@@ -17460,12 +18058,20 @@ class SkienceMusicPlayer {
       const resolved = await this.resolveTrackCached(track);
       if (token !== this._playToken || this.currentTrack?.id !== track.id) return;
 
+      const cacheCandidate = {
+        ...track,
+        ...(resolved?.x8rrStreamUrl ? { x8rrStreamUrl: resolved.x8rrStreamUrl } : {}),
+        ...(resolved?.directStreamUrl ? { directStreamUrl: resolved.directStreamUrl } : {}),
+        ...(resolved?.youtubeIds?.[0] && !track.videoId ? { videoId: resolved.youtubeIds[0] } : {})
+      };
+
       if (resolved.x8rrStreamUrl) {
         this.mode = "audio";
         this.updateStageVisibility();
         this.audio.src = resolved.x8rrStreamUrl;
         this.applyVolume();
         this.audio.play().catch(() => {});
+        this.queueAutoCache([cacheCandidate], { priority: "high", pinned: false });
         this.prefetchNextTracks();
         return;
       }
@@ -17476,6 +18082,7 @@ class SkienceMusicPlayer {
         this.ytCandidateIndex = 0;
         this.mode = "youtube";
         this.updateStageVisibility();
+        this.queueAutoCache([cacheCandidate], { priority: "high", pinned: false });
         this.prefetchNextTracks();
         await this.playYouTubeCandidate(token);
         return;
@@ -18244,6 +18851,7 @@ class SkienceAuthManager {
       if (this.app?.musicPlayer?.currentView === "library") {
         this.app.musicPlayer.renderLibrary();
       }
+      this.app?.musicPlayer?.scheduleVisitAutoSync();
       return this.playlists;
     } catch (_) {
       return this.playlists;
