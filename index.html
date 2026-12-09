@@ -33,7 +33,7 @@
   <script>
     // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=173', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=174', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});
       }).catch(() => {});
     }
@@ -745,7 +745,7 @@
             <div id="music-library-content"></div>
           </div>
 
-          <!-- VIEW 5: DOWNLOADS (OFFLINE PLAYLISTS & 30-DAY CHECK-IN) -->
+          <!-- VIEW 5: DOWNLOADS (PERMANENT OFFLINE VAULT) -->
           <div id="music-downloads-view" class="music-view hidden">
             <h2 class="music-greeting">downloads</h2>
             <div id="music-downloads-content"></div>
@@ -1797,6 +1797,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=173.0"></script>
+  <script src="app.js?v=174.0"></script>
 </body>
 </html>

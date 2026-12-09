@@ -15271,14 +15271,12 @@ class SkienceOfflineVault {
     return [...this.playlistMap.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
   }
 
-  isTrackExpired(meta) {
-    if (!meta || meta.source === "local" || !meta.expiresAt) return false;
-    return Date.now() > Number(meta.expiresAt);
+  isTrackExpired() {
+    return false;
   }
 
-  isPlaylistExpired(pl) {
-    if (!pl || !pl.expiresAt) return false;
-    return Date.now() > Number(pl.expiresAt);
+  isPlaylistExpired() {
+    return false;
   }
 
   daysLeft(expiresAt) {
@@ -17470,14 +17468,13 @@ class SkienceMusicPlayer {
       playlists.forEach((pl) => {
         const cover = pl.cover || pl.tracks?.[0]?.cover || "";
         const dlRec = this.offlineVault.getPlaylist(pl.id);
-        const dlExpired = dlRec && this.offlineVault.isPlaylistExpired(dlRec);
         const plMissing = (pl.tracks || []).filter((t) => t && !this.offlineVault.has(t)).length;
         const card = document.createElement("div");
         card.className = "music-album-card";
         card.innerHTML = `
           <div class="music-album-cover-wrap">
             ${cover ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(pl.name)}" loading="lazy" onerror="this.style.opacity='0'" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e293b,#0f172a);color:#93c5fd;font-size:2rem;font-weight:800;">♪</div>`}
-            <button type="button" class="music-pl-card-dl ${dlRec ? (dlExpired || plMissing > 0 ? "expired" : "cached") : ""}" title="${dlRec ? (plMissing > 0 ? `Sync ${plMissing} missing song(s)` : "Downloaded offline (click to remove)") : "Download playlist for offline playback"}">${dlRec ? (dlExpired ? "!" : (plMissing > 0 ? "↻" : "✓")) : "↓"}</button>
+            <button type="button" class="music-pl-card-dl ${dlRec ? (plMissing > 0 ? "expired" : "cached") : ""}" title="${dlRec ? (plMissing > 0 ? `Sync ${plMissing} missing song(s)` : "Saved offline permanently (click to remove)") : "Download playlist for offline playback"}">${dlRec ? (plMissing > 0 ? "↻" : "✓") : "↓"}</button>
             <button type="button" class="music-pl-card-del" title="Delete playlist">&times;</button>
             <button type="button" class="music-album-play-badge" title="Play playlist">
               <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><polygon points="4 2.5 13.5 8 4 13.5"/></svg>
@@ -17486,7 +17483,7 @@ class SkienceMusicPlayer {
           <div class="music-album-title">${escapeHtml(pl.name || "Untitled Playlist")}</div>
           <div class="music-album-sub">${(pl.tracks || []).length} songs</div>
           ${pl.source && pl.source !== "skience" ? `<span class="music-pl-source-tag">${escapeHtml(pl.source)}</span>` : ""}
-          ${dlRec ? `<span class="music-lease-tag ${dlExpired ? "expired" : ""}">${dlExpired ? "Check-in needed" : `${this.offlineVault.daysLeft(dlRec.expiresAt)}d left`}</span>` : ""}
+          ${dlRec ? `<span class="music-lease-tag ${plMissing > 0 ? "expired" : ""}">${plMissing > 0 ? `${plMissing} missing` : "Offline Ready"}</span>` : ""}
         `;
         card.addEventListener("click", async (e) => {
           const dlBtn = e.target.closest(".music-pl-card-dl");
@@ -17579,7 +17576,7 @@ class SkienceMusicPlayer {
 
       let msg = "";
       if (res.savedCount > 0) {
-        msg = `Downloaded ${res.savedCount} track${res.savedCount === 1 ? "" : "s"} from "${pl.name}" (30-day check-in active).`;
+        msg = `Downloaded ${res.savedCount} track${res.savedCount === 1 ? "" : "s"} from "${pl.name}" for permanent offline playback.`;
         if (res.skippedYouTubeCount > 0) {
           msg += ` Skipped ${res.skippedYouTubeCount} unavailable track${res.skippedYouTubeCount === 1 ? "" : "s"}.`;
         }
@@ -17615,17 +17612,12 @@ class SkienceMusicPlayer {
     const offlineTracks = this.offlineVault.listTracks();
     const stats = this.offlineVault.getStorageStats();
     const autoOn = Boolean(this.autoOfflineConfig?.enabled);
-    const hasExpired = downloadedPlaylists.some((p) => this.offlineVault.isPlaylistExpired(p)) ||
-      offlineTracks.some((t) => this.offlineVault.isTrackExpired(t));
-    const minDays = downloadedPlaylists.length
-      ? Math.min(...downloadedPlaylists.map((p) => this.offlineVault.daysLeft(p.expiresAt)))
-      : 30;
 
     const banner = document.createElement("div");
-    banner.className = `music-lease-banner ${hasExpired ? "warning" : ""}`;
+    banner.className = "music-lease-banner";
     if (navigator.onLine === false) {
       banner.innerHTML = `
-        <span><strong>Offline Mode</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) ready • ${hasExpired ? "Some downloads expired after 30 days offline. Reconnect to renew." : `${minDays}d check-in left.`}</span>
+        <span><strong>Offline Mode</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) stored permanently — no Wi-Fi required.</span>
         <div class="music-dl-banner-actions">
           <button type="button" class="auth-secondary-btn" id="dl-auto-toggle-btn" style="padding:6px 12px;font-size:0.78rem;">Auto-Offline: ${autoOn ? "ON" : "OFF"}</button>
           <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local Audio</button>
@@ -17633,7 +17625,7 @@ class SkienceMusicPlayer {
       `;
     } else {
       banner.innerHTML = `
-        <span><strong>Smart Offline Vault</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) stored • Next 30-day check-in in ${minDays}d</span>
+        <span><strong>Permanent Offline Vault</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) saved forever on this device</span>
         <div class="music-dl-banner-actions">
           <button type="button" class="music-play-all-btn" id="dl-sync-all-btn" style="padding:6px 12px;font-size:0.78rem;">↓ Download Every Song</button>
           <button type="button" class="auth-secondary-btn" id="dl-auto-toggle-btn" style="padding:6px 12px;font-size:0.78rem;">Auto-Offline: ${autoOn ? "ON" : "OFF"}</button>
@@ -17659,8 +17651,6 @@ class SkienceMusicPlayer {
       sec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">downloaded playlists</h3></div><div class="music-albums-shelf" id="dl-playlists-shelf"></div>`;
       const shelf = sec.querySelector("#dl-playlists-shelf");
       downloadedPlaylists.forEach((pl) => {
-        const expired = this.offlineVault.isPlaylistExpired(pl);
-        const days = this.offlineVault.daysLeft(pl.expiresAt);
         const cover = pl.cover || pl.tracks?.[0]?.cover || "";
         const card = document.createElement("div");
         card.className = "music-album-card";
@@ -17674,7 +17664,7 @@ class SkienceMusicPlayer {
           </div>
           <div class="music-album-title">${escapeHtml(pl.name)}</div>
           <div class="music-album-sub">${(pl.tracks || []).length} offline songs</div>
-          <span class="music-lease-tag ${expired ? "expired" : ""}">${expired ? "Check-in needed" : `${days}d check-in left`}</span>
+          <span class="music-lease-tag">Offline Ready</span>
         `;
         card.addEventListener("click", async (e) => {
           if (e.target.closest(".music-pl-card-del")) {
@@ -17731,15 +17721,13 @@ class SkienceMusicPlayer {
     if (!box) return;
     const cover = pl.cover || pl.tracks?.[0]?.cover || "";
     const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
-    const expired = this.offlineVault.isPlaylistExpired(pl);
-    const days = this.offlineVault.daysLeft(pl.expiresAt);
     const ytNote = pl.skippedYouTubeCount > 0 ? ` • ${pl.skippedYouTubeCount} unavailable track${pl.skippedYouTubeCount === 1 ? "" : "s"} skipped` : "";
     box.innerHTML = `
       <div class="music-detail-hero">
         ${cover ? `<img class="music-detail-cover" src="${escapeHtml(cover)}" alt="" onerror="this.style.opacity='0'" />` : `<div class="music-detail-cover" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#059669,#0f766e);color:#ffffff;font-size:3rem;">↓</div>`}
         <div>
           <h2 class="music-greeting" style="margin-bottom: 6px;">${escapeHtml(pl.name)}</h2>
-          <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${tracks.length} offline songs • ${expired ? "30-day check-in expired — reconnect to renew" : `${days} days left before 30-day check-in`}${ytNote}</p>
+          <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${tracks.length} offline songs • Saved permanently offline${ytNote}</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
             <button type="button" class="auth-secondary-btn" id="music-dl-remove-btn" style="padding:7px 14px;font-size:0.8rem;">Remove Download</button>
@@ -17862,7 +17850,7 @@ class SkienceMusicPlayer {
             <button type="button" class="auth-secondary-btn" id="music-pl-dl-btn" style="padding:7px 14px;font-size:0.8rem;">${dlLabel}</button>
             <button type="button" class="auth-secondary-btn" id="music-pl-delete-btn" style="padding:7px 14px;font-size:0.8rem;">Delete Playlist</button>
           </div>
-          <div class="music-lib-status" id="music-pl-dl-status">${dlRec ? (missingCount > 0 ? `${missingCount} song(s) missing offline — click Sync Missing to download them.` : `${this.offlineVault.daysLeft(dlRec.expiresAt)} days left before 30-day online check-in.`) : ""}</div>
+          <div class="music-lib-status" id="music-pl-dl-status">${dlRec ? (missingCount > 0 ? `${missingCount} song(s) missing offline — click Sync Missing to download them.` : "Saved permanently for offline listening.") : ""}</div>
         </div>
       </div>
       <div class="music-detail-list" id="music-detail-tracks"></div>
@@ -17995,13 +17983,6 @@ class SkienceMusicPlayer {
 
     const offlineMeta = this.offlineVault.getTrackMeta(track);
     if (offlineMeta) {
-      if (navigator.onLine === false && this.offlineVault.isTrackExpired(offlineMeta)) {
-        this.mode = "idle";
-        this.updateStageVisibility();
-        const artistEl = document.getElementById("music-np-artist");
-        if (artistEl) artistEl.textContent = `${track.artist || ""} • 30-day check-in required (reconnect online)`;
-        return;
-      }
       this.offlineVault.touchTrack(offlineMeta.id);
       const syncBlobUrl = this.offlineVault.getBlobUrlSync(offlineMeta.id);
       if (syncBlobUrl) {
