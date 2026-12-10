@@ -27,13 +27,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=91.0">
+  <link rel="stylesheet" href="ios27.css?v=92.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
     // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=174', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=175', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});
       }).catch(() => {});
     }
@@ -660,7 +660,6 @@
               <span>downloads</span>
             </button>
             <span class="music-offline-pill hidden" id="music-offline-pill" title="No internet connection — playing saved offline audio">Offline</span>
-            <span class="music-sync-pill hidden" id="music-sync-pill" title="Smart Auto-Offline background sync"></span>
           </div>
           <input type="file" id="music-local-import-input" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac" multiple class="hidden" />
 
@@ -1797,6 +1796,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=174.0"></script>
+  <script src="app.js?v=175.0"></script>
 </body>
 </html>

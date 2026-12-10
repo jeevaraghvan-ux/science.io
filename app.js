@@ -15220,43 +15220,13 @@ class SkienceOfflineVault {
 
   getStorageStats() {
     let totalBytes = 0;
-    let autoCount = 0;
-    let pinnedCount = 0;
     for (const m of this.metaMap.values()) {
       totalBytes += Number(m?.byteSize || 0);
-      if (m?.autoCached && !m?.pinned && m?.source !== "local") autoCount++;
-      else pinnedCount++;
     }
     return {
       trackCount: this.metaMap.size,
-      autoCount,
-      pinnedCount,
       totalBytes
     };
-  }
-
-  async enforceAutoCacheLimit(maxAutoTracks = 250, maxBytes = 1536 * 1024 * 1024, protectedKeys = new Set()) {
-    const isProtected = (m) => {
-      if (!m) return true;
-      if (m.pinned || !m.autoCached || m.source === "local") return true;
-      if (protectedKeys.has(String(m.id))) return true;
-      const sig = this.getSignatureKey(m);
-      return Boolean(sig && protectedKeys.has(sig));
-    };
-
-    let stats = this.getStorageStats();
-    const candidates = [...this.metaMap.values()]
-      .filter((m) => !isProtected(m))
-      .sort((a, b) => (a.lastAccessedAt || a.savedAt || 0) - (b.lastAccessedAt || b.savedAt || 0));
-
-    let autoRemaining = candidates.length;
-    let totalBytes = stats.totalBytes;
-    while (candidates.length && (autoRemaining > maxAutoTracks || totalBytes > maxBytes)) {
-      const victim = candidates.shift();
-      autoRemaining--;
-      totalBytes -= Number(victim?.byteSize || 0);
-      if (victim?.id) await this.deleteTrack(victim.id);
-    }
   }
 
   hasPlaylist(playlistId) {
@@ -15860,47 +15830,8 @@ class SkienceMusicPlayer {
     this.sessionKey = "skience_music_session_v1";
     this.browseCacheKey = "skience_music_browse_cache_v1";
     this.albumCacheKey = "skience_music_album_cache_v1";
-    this.autoOfflineKey = "skience_auto_offline_v1";
-    this.autoOfflineConfig = this.loadAutoOfflineConfig();
-    this._autoCacheQueue = [];
-    this._autoCacheRunning = false;
-    this._autoCacheInFlight = new Set();
-    this._autoCacheFailed = new Map();
-    this._autoCacheDoneThisBatch = 0;
-    this._visitSyncTimer = null;
     this.offlineVault = new SkienceOfflineVault();
     this.library = this.loadLibrary();
-  }
-
-  loadAutoOfflineConfig() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(this.autoOfflineKey) || "{}");
-      return {
-        enabled: raw.enabled !== false,
-        maxAutoTracks: Math.max(50, Math.min(1000, Number(raw.maxAutoTracks) || 250))
-      };
-    } catch (_) {
-      return { enabled: true, maxAutoTracks: 250 };
-    }
-  }
-
-  saveAutoOfflineConfig() {
-    try {
-      localStorage.setItem(this.autoOfflineKey, JSON.stringify(this.autoOfflineConfig));
-    } catch (_) {}
-  }
-
-  setAutoOfflineEnabled(enabled) {
-    this.autoOfflineConfig.enabled = Boolean(enabled);
-    this.saveAutoOfflineConfig();
-    if (!this.autoOfflineConfig.enabled) {
-      this._autoCacheQueue = [];
-      this._autoCacheDoneThisBatch = 0;
-      this.updateSyncPill("");
-    } else {
-      this.scheduleVisitAutoSync(true);
-    }
-    if (this.currentView === "downloads") this.renderDownloads();
   }
 
   formatBytes(bytes) {
@@ -15910,129 +15841,9 @@ class SkienceMusicPlayer {
     return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
-  getProtectedOfflineKeys() {
-    const keys = new Set();
-    const addTrack = (t) => {
-      if (!t) return;
-      if (t.id) keys.add(String(t.id));
-      const sig = this.offlineVault.getSignatureKey(t);
-      if (sig) keys.add(sig);
-    };
-    (this.library.saved || []).forEach(addTrack);
-    (this.app?.authManager?.playlists || []).forEach((pl) => (pl?.tracks || []).forEach(addTrack));
-    (this.offlineVault.listPlaylists() || []).forEach((pl) => (pl?.tracks || []).forEach(addTrack));
-    if (this.currentTrack) addTrack(this.currentTrack);
-    return keys;
-  }
-
-  updateSyncPill(text = "") {
-    const pill = document.getElementById("music-sync-pill");
-    if (!pill) return;
-    if (!text) {
-      pill.textContent = "";
-      pill.classList.add("hidden");
-      return;
-    }
-    pill.textContent = text;
-    pill.classList.remove("hidden");
-  }
-
-  getAutoCacheTrackKey(track) {
+  getTrackDedupKey(track) {
     if (!track) return "";
     return this.offlineVault.getSignatureKey(track) || String(track.id || "");
-  }
-
-  queueAutoCache(tracks, { priority = "normal", pinned = false } = {}) {
-    if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
-    const list = Array.isArray(tracks) ? tracks : [tracks];
-    const now = Date.now();
-    let added = false;
-
-    for (const tr of list) {
-      if (!tr || !tr.id || tr.source === "local") continue;
-      if (this.offlineVault.has(tr)) continue;
-      const key = this.getAutoCacheTrackKey(tr);
-      if (!key || this._autoCacheInFlight.has(key)) continue;
-      const retryAfter = this._autoCacheFailed.get(key) || 0;
-      if (retryAfter > now) continue;
-
-      const existingIdx = this._autoCacheQueue.findIndex((item) => item.key === key);
-      if (existingIdx >= 0) {
-        if (priority === "high" && this._autoCacheQueue[existingIdx].priority !== "high") {
-          const [existing] = this._autoCacheQueue.splice(existingIdx, 1);
-          existing.priority = "high";
-          existing.pinned = existing.pinned || pinned;
-          existing.track = { ...existing.track, ...tr };
-          this._autoCacheQueue.unshift(existing);
-        }
-        continue;
-      }
-
-      if (this._autoCacheQueue.length >= 200 && priority !== "high") continue;
-      const entry = { key, track: tr, priority, pinned: Boolean(pinned) };
-      if (priority === "high") {
-        const firstNormalIdx = this._autoCacheQueue.findIndex((item) => item.priority !== "high");
-        if (firstNormalIdx < 0) this._autoCacheQueue.push(entry);
-        else this._autoCacheQueue.splice(firstNormalIdx, 0, entry);
-      } else {
-        this._autoCacheQueue.push(entry);
-      }
-      added = true;
-    }
-
-    if (added) this.processAutoCacheQueue();
-  }
-
-  async processAutoCacheQueue() {
-    if (this._autoCacheRunning) return;
-    if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
-    this._autoCacheRunning = true;
-
-    try {
-      await this.offlineVault.init();
-      while (this._autoCacheQueue.length > 0 && this.autoOfflineConfig?.enabled && navigator.onLine !== false) {
-        const item = this._autoCacheQueue.shift();
-        if (!item || this.offlineVault.has(item.track)) {
-          this._autoCacheDoneThisBatch++;
-          continue;
-        }
-
-        const totalLeft = this._autoCacheDoneThisBatch + this._autoCacheQueue.length + 1;
-        this.updateSyncPill(`Auto-sync ${Math.min(this._autoCacheDoneThisBatch + 1, totalLeft)}/${totalLeft}`);
-        this._autoCacheInFlight.add(item.key);
-
-        try {
-          const { directUrl, fallbackVids } = await this.resolveOfflineStreamCandidate(item.track);
-          if (directUrl || fallbackVids.length) {
-            await this.offlineVault.saveTrackWithRetry(item.track, directUrl, fallbackVids, {
-              autoCached: !item.pinned,
-              pinned: item.pinned
-            });
-            await this.offlineVault.enforceAutoCacheLimit(
-              this.autoOfflineConfig.maxAutoTracks,
-              1536 * 1024 * 1024,
-              this.getProtectedOfflineKeys()
-            );
-            this.refreshOfflineRowBadges();
-            if (this.currentView === "downloads") this.renderDownloads();
-            if (this.currentView === "library") this.renderLibrary();
-          } else {
-            this._autoCacheFailed.set(item.key, Date.now() + 5 * 60 * 1000);
-          }
-        } catch (_) {
-          this._autoCacheFailed.set(item.key, Date.now() + 5 * 60 * 1000);
-        } finally {
-          this._autoCacheInFlight.delete(item.key);
-          this._autoCacheDoneThisBatch++;
-        }
-
-        await new Promise((r) => setTimeout(r, 150));
-      }
-    } finally {
-      this._autoCacheRunning = false;
-      this._autoCacheDoneThisBatch = 0;
-      this.updateSyncPill("");
-    }
   }
 
   getAllEverySongCandidates() {
@@ -16042,7 +15853,7 @@ class SkienceMusicPlayer {
       if (!Array.isArray(arr)) return;
       for (const tr of arr.slice(0, limit)) {
         if (!tr || !tr.id || tr.source === "local") continue;
-        const k = this.getAutoCacheTrackKey(tr);
+        const k = this.getTrackDedupKey(tr);
         if (!k || seen.has(k)) continue;
         seen.add(k);
         out.push(tr);
@@ -16054,31 +15865,6 @@ class SkienceMusicPlayer {
     addList(this.browseData?.freshMp3);
     addList(this.browseData?.topHits);
     return out;
-  }
-
-  scheduleVisitAutoSync(immediate = false) {
-    if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
-    clearTimeout(this._visitSyncTimer);
-    this._visitSyncTimer = setTimeout(() => {
-      if (!this.autoOfflineConfig?.enabled || navigator.onLine === false) return;
-      const pinnedTracks = [...(this.library.saved || [])];
-      const userPlaylists = Array.isArray(this.app?.authManager?.playlists) ? this.app.authManager.playlists : [];
-      userPlaylists.forEach((pl) => {
-        if (Array.isArray(pl?.tracks)) pinnedTracks.push(...pl.tracks.slice(0, 80));
-      });
-      if (pinnedTracks.length) {
-        this.queueAutoCache(pinnedTracks, { priority: "normal", pinned: true });
-      }
-
-      const autoTracks = [
-        ...(this.library.recent || []).slice(0, 20),
-        ...(this.browseData?.freshMp3 || []).slice(0, 15),
-        ...(this.browseData?.topHits || []).slice(0, 25)
-      ];
-      if (autoTracks.length) {
-        this.queueAutoCache(autoTracks, { priority: "normal", pinned: false });
-      }
-    }, immediate ? 80 : 1200);
   }
 
   readAlbumDetailStore() {
@@ -16131,18 +15917,14 @@ class SkienceMusicPlayer {
     window.addEventListener("online", () => {
       this.syncNetworkUi();
       this.performOnlineCheckIn();
-      this.scheduleVisitAutoSync();
     });
     window.addEventListener("offline", () => {
       this.syncNetworkUi();
-      this._autoCacheQueue = [];
-      this.updateSyncPill("");
       if (this.currentView === "downloads") this.renderDownloads();
     });
     this.offlineVault.init().then(() => {
       if (navigator.onLine !== false) {
         this.performOnlineCheckIn();
-        this.scheduleVisitAutoSync();
       }
       if (this.currentView === "library") this.renderLibrary();
       if (this.currentView === "downloads") this.renderDownloads();
@@ -16406,28 +16188,18 @@ class SkienceMusicPlayer {
 
   prefetchNextTracks() {
     if (!this.queue.length || this.queueIndex < 0) return;
-    const upcomingToCache = [];
-    [1, 2, 3, 4, 5].forEach((offset) => {
+    [1, 2].forEach((offset) => {
       let idx = this.queueIndex + offset;
       if (idx >= this.queue.length) {
         if (this.repeatMode === "all") idx = idx % this.queue.length;
         else return;
       }
       const nextTrack = this.queue[idx];
-      if (!nextTrack) return;
-      if (!this.offlineVault.has(nextTrack)) {
-        upcomingToCache.push(nextTrack);
-      }
-      if (offset <= 2 && nextTrack.streamType !== "mp3" && !nextTrack.videoId) {
-        const key = this.getResolveCacheKey(nextTrack);
-        if (!this._resolvedCache.has(key) && !this._prefetchPromises.has(key)) {
-          this.resolveTrackCached(nextTrack).catch(() => {});
-        }
-      }
+      if (!nextTrack || nextTrack.streamType === "mp3" || nextTrack.videoId) return;
+      const key = this.getResolveCacheKey(nextTrack);
+      if (this._resolvedCache.has(key) || this._prefetchPromises.has(key)) return;
+      this.resolveTrackCached(nextTrack).catch(() => {});
     });
-    if (upcomingToCache.length) {
-      this.queueAutoCache(upcomingToCache, { priority: "high", pinned: false });
-    }
   }
 
   enqueueTrack(track) {
@@ -16495,9 +16267,6 @@ class SkienceMusicPlayer {
       btn.classList.toggle("saved", isNowSaved);
       btn.textContent = isNowSaved ? "♥" : "♡";
     });
-    if (isNowSaved) {
-      this.queueAutoCache([track], { priority: "high", pinned: true });
-    }
     if (this.currentView === "library") this.renderLibrary();
   }
 
@@ -16811,7 +16580,6 @@ class SkienceMusicPlayer {
       } catch (_) {}
       this.performOnlineCheckIn();
       this.renderBrowseData(data);
-      this.scheduleVisitAutoSync();
     } catch (_) {
       try {
         const cached = JSON.parse(localStorage.getItem(this.browseCacheKey) || "null");
@@ -16994,7 +16762,7 @@ class SkienceMusicPlayer {
     const addCatalog = (arr) => {
       (arr || []).forEach((t) => {
         if (!t?.id || this.offlineVault.has(t)) return;
-        const k = this.getAutoCacheTrackKey(t) || String(t.id);
+        const k = this.getTrackDedupKey(t) || String(t.id);
         if (!catalogPool.has(k)) catalogPool.set(k, t);
       });
     };
@@ -17611,7 +17379,6 @@ class SkienceMusicPlayer {
     const downloadedPlaylists = this.offlineVault.listPlaylists();
     const offlineTracks = this.offlineVault.listTracks();
     const stats = this.offlineVault.getStorageStats();
-    const autoOn = Boolean(this.autoOfflineConfig?.enabled);
 
     const banner = document.createElement("div");
     banner.className = "music-lease-banner";
@@ -17619,7 +17386,6 @@ class SkienceMusicPlayer {
       banner.innerHTML = `
         <span><strong>Offline Mode</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) stored permanently — no Wi-Fi required.</span>
         <div class="music-dl-banner-actions">
-          <button type="button" class="auth-secondary-btn" id="dl-auto-toggle-btn" style="padding:6px 12px;font-size:0.78rem;">Auto-Offline: ${autoOn ? "ON" : "OFF"}</button>
           <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local Audio</button>
         </div>
       `;
@@ -17628,14 +17394,10 @@ class SkienceMusicPlayer {
         <span><strong>Permanent Offline Vault</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) saved forever on this device</span>
         <div class="music-dl-banner-actions">
           <button type="button" class="music-play-all-btn" id="dl-sync-all-btn" style="padding:6px 12px;font-size:0.78rem;">↓ Download Every Song</button>
-          <button type="button" class="auth-secondary-btn" id="dl-auto-toggle-btn" style="padding:6px 12px;font-size:0.78rem;">Auto-Offline: ${autoOn ? "ON" : "OFF"}</button>
           <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local MP3 / M4A</button>
         </div>
       `;
     }
-    banner.querySelector("#dl-auto-toggle-btn")?.addEventListener("click", () => {
-      this.setAutoOfflineEnabled(!this.autoOfflineConfig?.enabled);
-    });
     banner.querySelector("#dl-sync-all-btn")?.addEventListener("click", (e) => {
       const all = this.getAllEverySongCandidates();
       this.downloadTracksBatch(all, { label: "Library & Home Hits", triggerBtn: e.currentTarget });
@@ -18030,7 +17792,6 @@ class SkienceMusicPlayer {
       this.audio.currentTime = 0;
       this.applyVolume();
       this.audio.play().catch(() => {});
-      this.queueAutoCache([track], { priority: "high", pinned: false });
       this.prefetchNextTracks();
       return;
     }
@@ -18039,20 +17800,12 @@ class SkienceMusicPlayer {
       const resolved = await this.resolveTrackCached(track);
       if (token !== this._playToken || this.currentTrack?.id !== track.id) return;
 
-      const cacheCandidate = {
-        ...track,
-        ...(resolved?.x8rrStreamUrl ? { x8rrStreamUrl: resolved.x8rrStreamUrl } : {}),
-        ...(resolved?.directStreamUrl ? { directStreamUrl: resolved.directStreamUrl } : {}),
-        ...(resolved?.youtubeIds?.[0] && !track.videoId ? { videoId: resolved.youtubeIds[0] } : {})
-      };
-
       if (resolved.x8rrStreamUrl) {
         this.mode = "audio";
         this.updateStageVisibility();
         this.audio.src = resolved.x8rrStreamUrl;
         this.applyVolume();
         this.audio.play().catch(() => {});
-        this.queueAutoCache([cacheCandidate], { priority: "high", pinned: false });
         this.prefetchNextTracks();
         return;
       }
@@ -18063,7 +17816,6 @@ class SkienceMusicPlayer {
         this.ytCandidateIndex = 0;
         this.mode = "youtube";
         this.updateStageVisibility();
-        this.queueAutoCache([cacheCandidate], { priority: "high", pinned: false });
         this.prefetchNextTracks();
         await this.playYouTubeCandidate(token);
         return;
@@ -18904,7 +18656,6 @@ class SkienceAuthManager {
       if (this.app?.musicPlayer?.currentView === "library") {
         this.app.musicPlayer.renderLibrary();
       }
-      this.app?.musicPlayer?.scheduleVisitAutoSync();
       return this.playlists;
     } catch (_) {
       return this.playlists;
