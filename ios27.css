@@ -3792,46 +3792,27 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   -webkit-user-select: none !important;
 }
 
-/* Custom Redirect Button on Carousel Square Cards, Concept Squares, Table View & Admin Vault */
-.deck-card:has(.card-buttons-stack.has-redirect) {
-  min-height: clamp(270px, 19.5vw, 345px);
-}
-
+/* Custom Redirect Button on Carousel Square Cards & Modal Footer */
 .card-buttons-stack.has-redirect {
-  gap: 6px !important;
+  gap: 5px !important;
 }
 
 .card-buttons-stack.has-redirect .card-action-btn {
-  padding: 8px 12px !important;
-  font-size: 0.82rem !important;
-  border-radius: 10px !important;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.card-buttons-stack.link-only .card-action-btn.btn-card-redirect {
-  padding: 12px 16px !important;
-  font-size: 0.92rem !important;
-  font-weight: 700 !important;
+  padding: 6px 12px !important;
+  font-size: 0.78rem !important;
+  border-radius: 8px !important;
 }
 
 .card-action-btn.btn-card-redirect {
   background: #20242c !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
   color: #f4f4f5 !important;
   box-shadow: none !important;
 }
 
-.card-action-btn.btn-card-redirect.primary-action {
-  background: #2b2b31 !important;
-  border-color: rgba(255, 255, 255, 0.24) !important;
-  color: #ffffff !important;
-}
-
 .card-action-btn.btn-card-redirect:hover {
   background: #2b313c !important;
-  border-color: rgba(255, 255, 255, 0.38) !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
   color: #ffffff !important;
 }
 
@@ -3844,63 +3825,6 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
 #modal-redirect-btn:hover {
   background: #303038 !important;
   border-color: rgba(255, 255, 255, 0.34) !important;
-}
-
-.prop-redirect-btn,
-.btn-table-action.redirect-btn {
-  appearance: none;
-  -webkit-appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: #242429;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #f4f4f5;
-  font-family: var(--font-sans);
-  font-size: 0.76rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
-}
-
-.prop-redirect-btn:hover,
-.btn-table-action.redirect-btn:hover {
-  background: #303038;
-  border-color: rgba(255, 255, 255, 0.38);
-  color: #ffffff;
-  transform: translateY(-1px);
-}
-
-.vault-redirect-preview {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: -4px 0 14px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.vault-redirect-preview.hidden {
-  display: none !important;
-}
-
-.vault-redirect-preview-hint {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #a1a1aa;
-}
-
-#vnote-redirect-preview-btn {
-  width: auto !important;
-  min-width: 140px;
-  max-width: 260px;
-  padding: 8px 16px !important;
-  margin: 0 !important;
 }
 
 /* ==========================================================================
