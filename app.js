@@ -10030,6 +10030,10 @@ class ScienceIoApp {
           authModal.classList.add("hidden");
           return;
         }
+        if (this.musicPlayer?.lyricsOpen) {
+          this.musicPlayer.closeLyrics();
+          return;
+        }
         if (this.musicPlayer?.isDrawerOpen) {
           this.musicPlayer.closeDrawer();
           return;
@@ -15687,29 +15691,243 @@ class SkienceOfflineVault {
     });
   }
 
+  async fetchTrackLyricsJson(track) {
+    if (!track || !track.title) return null;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
+    try {
+      const qs = new URLSearchParams({
+        action: "lyrics",
+        title: String(track.title || "").trim(),
+        artist: String(track.artist || "").trim()
+      });
+      if (Number(track.duration) > 0) qs.set("duration", String(Math.round(Number(track.duration))));
+      if (track.videoId) qs.set("videoId", String(track.videoId));
+      const res = await this.fetchWithTimeout(`/api/music?${qs.toString()}`, {}, 8500);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.found && (data.lines?.length || data.plain || data.instrumental)) {
+        return data;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async updateTrackLyrics(trackOrId, lyrics) {
+    if (!lyrics || typeof lyrics !== "object") return null;
+    const key = this.resolveIdKey(trackOrId) || (typeof trackOrId === "object" ? String(trackOrId?.id || "") : String(trackOrId || ""));
+    if (!key) return null;
+    const existingMeta = this.metaMap.get(key);
+    if (existingMeta) {
+      this.metaMap.set(key, { ...existingMeta, lyrics });
+    }
+    const db = await this.openDb();
+    if (!db) return this.metaMap.get(key) || null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, "readwrite");
+        const store = tx.objectStore(this.storeName);
+        const getReq = store.get(key);
+        let updatedMeta = existingMeta ? { ...existingMeta, lyrics } : null;
+        getReq.onsuccess = () => {
+          const rec = getReq.result;
+          if (!rec) return;
+          rec.lyrics = lyrics;
+          store.put(rec);
+          const { blob, ...meta } = rec;
+          updatedMeta = meta;
+        };
+        tx.oncomplete = () => {
+          if (updatedMeta) this.metaMap.set(key, updatedMeta);
+          resolve(updatedMeta);
+        };
+        tx.onerror = () => resolve(updatedMeta);
+      } catch (_) {
+        resolve(existingMeta || null);
+      }
+    });
+  }
+
+  decodeId3TextBytes(bytes, encoding) {
+    if (!bytes || !bytes.length) return "";
+    try {
+      if (encoding === 1) {
+        if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+          return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+        }
+        if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+          return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+        }
+        return new TextDecoder("utf-16le").decode(bytes);
+      }
+      if (encoding === 2) return new TextDecoder("utf-16be").decode(bytes);
+      if (encoding === 3) return new TextDecoder("utf-8").decode(bytes);
+      return new TextDecoder("iso-8859-1").decode(bytes);
+    } catch (_) {
+      return "";
+    }
+  }
+
+  findId3NullEnd(bytes, start, isUtf16) {
+    if (isUtf16) {
+      for (let i = start; i + 1 < bytes.length; i += 2) {
+        if (bytes[i] === 0 && bytes[i + 1] === 0) return { end: i, next: i + 2 };
+      }
+      return { end: bytes.length, next: bytes.length };
+    }
+    for (let i = start; i < bytes.length; i++) {
+      if (bytes[i] === 0) return { end: i, next: i + 1 };
+    }
+    return { end: bytes.length, next: bytes.length };
+  }
+
+  parseLrcLinesLocal(rawText) {
+    const lines = [];
+    for (const rawLine of String(rawText || "").split(/\r?\n/)) {
+      const m = rawLine.match(/^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/);
+      if (!m) continue;
+      const mins = Number(m[1]) || 0;
+      const secs = Number(m[2]) || 0;
+      const fracRaw = m[3] || "0";
+      const fracMs = fracRaw.length === 3 ? Number(fracRaw) : fracRaw.length === 2 ? Number(fracRaw) * 10 : Number(fracRaw) * 100;
+      const timeMs = (mins * 60 + secs) * 1000 + fracMs;
+      const text = m[4].replace(/<\d{1,3}:\d{2}(?:\.\d{1,3})?>/g, "").trim();
+      lines.push({ timeMs, endMs: null, text });
+    }
+    lines.sort((a, b) => a.timeMs - b.timeMs);
+    for (let i = 0; i < lines.length; i++) {
+      lines[i].endMs = i + 1 < lines.length ? lines[i + 1].timeMs : lines[i].timeMs + 5000;
+    }
+    return lines;
+  }
+
+  async extractEmbeddedId3Lyrics(file) {
+    try {
+      if (!file || typeof file.slice !== "function" || file.size < 16) return null;
+      const headBuf = await file.slice(0, 10).arrayBuffer();
+      const head = new Uint8Array(headBuf);
+      if (head[0] !== 0x49 || head[1] !== 0x44 || head[2] !== 0x33) return null; // "ID3"
+      const major = head[3];
+      if (major < 3 || major > 4) return null;
+      const tagSize = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+      const readLimit = Math.min(file.size, 10 + tagSize, 2 * 1024 * 1024);
+      if (readLimit <= 10) return null;
+
+      const tagBuf = await file.slice(10, readLimit).arrayBuffer();
+      const bytes = new Uint8Array(tagBuf);
+      let pos = 0;
+      let plainFallback = "";
+
+      while (pos + 10 <= bytes.length) {
+        const frameId = String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
+        if (!/^[A-Z0-9]{4}$/.test(frameId)) break;
+        const size = major === 4
+          ? ((bytes[pos + 4] & 0x7f) << 21) | ((bytes[pos + 5] & 0x7f) << 14) | ((bytes[pos + 6] & 0x7f) << 7) | (bytes[pos + 7] & 0x7f)
+          : ((bytes[pos + 4] << 24) >>> 0) | (bytes[pos + 5] << 16) | (bytes[pos + 6] << 8) | bytes[pos + 7];
+        pos += 10;
+        if (size <= 0 || pos + size > bytes.length) break;
+        const payload = bytes.subarray(pos, pos + size);
+        pos += size;
+
+        if (frameId === "SYLT" && payload.length > 7) {
+          const enc = payload[0];
+          const tsFormat = payload[4];
+          if (tsFormat === 2) {
+            const isUtf16 = enc === 1 || enc === 2;
+            const desc = this.findId3NullEnd(payload, 6, isUtf16);
+            let p = desc.next;
+            const lines = [];
+            while (p + 4 < payload.length) {
+              const part = this.findId3NullEnd(payload, p, isUtf16);
+              if (part.next + 4 > payload.length) break;
+              const text = this.decodeId3TextBytes(payload.subarray(p, part.end), enc).replace(/\r?\n/g, " ").trim();
+              const tPos = part.next;
+              const timeMs = ((payload[tPos] << 24) >>> 0) | (payload[tPos + 1] << 16) | (payload[tPos + 2] << 8) | payload[tPos + 3];
+              p = tPos + 4;
+              if (text) lines.push({ timeMs, endMs: null, text });
+            }
+            if (lines.length) {
+              lines.sort((a, b) => a.timeMs - b.timeMs);
+              for (let i = 0; i < lines.length; i++) {
+                lines[i].endMs = i + 1 < lines.length ? lines[i + 1].timeMs : lines[i].timeMs + 5000;
+              }
+              return {
+                found: true,
+                source: "id3-sylt",
+                hasWordSync: false,
+                instrumental: false,
+                lines,
+                plain: lines.map((l) => l.text).join("\n")
+              };
+            }
+          }
+        } else if (frameId === "USLT" && payload.length > 5 && !plainFallback) {
+          const enc = payload[0];
+          const isUtf16 = enc === 1 || enc === 2;
+          const desc = this.findId3NullEnd(payload, 4, isUtf16);
+          const decoded = this.decodeId3TextBytes(payload.subarray(desc.next), enc).replace(/\0+$/g, "").trim();
+          if (decoded) {
+            const synced = this.parseLrcLinesLocal(decoded);
+            if (synced.length >= 2) {
+              return {
+                found: true,
+                source: "id3-uslt-lrc",
+                hasWordSync: false,
+                instrumental: false,
+                lines: synced,
+                plain: synced.map((l) => l.text).join("\n")
+              };
+            }
+            plainFallback = decoded;
+          }
+        }
+      }
+
+      if (plainFallback) {
+        return {
+          found: true,
+          source: "id3-uslt",
+          hasWordSync: false,
+          instrumental: false,
+          lines: [],
+          plain: plainFallback
+        };
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async saveRemoteTrack(track, streamUrl, opts = {}) {
     const url = streamUrl || track?.streamUrl || track?.x8rrStreamUrl || track?.directStreamUrl;
     if (!track?.id || !url) throw new Error("No direct audio stream available for offline download.");
     const blob = await this.fetchAudioBlobSmart(url);
     if (!blob || blob.size < 4096) throw new Error("Downloaded audio was incomplete.");
 
-    let coverData = track.cover || "";
-    if (coverData && coverData.startsWith("http")) {
-      try {
-        const cRes = await this.fetchWithTimeout(coverData, {}, 8000);
-        if (cRes.ok) {
-          const cBlob = await cRes.blob();
-          if (cBlob.size < 350000) {
-            coverData = await new Promise((r) => {
-              const fr = new FileReader();
-              fr.onload = () => r(String(fr.result || coverData));
-              fr.onerror = () => r(coverData);
-              fr.readAsDataURL(cBlob);
-            });
+    const coverPromise = (async () => {
+      let coverData = track.cover || "";
+      if (coverData && coverData.startsWith("http")) {
+        try {
+          const cRes = await this.fetchWithTimeout(coverData, {}, 8000);
+          if (cRes.ok) {
+            const cBlob = await cRes.blob();
+            if (cBlob.size < 350000) {
+              coverData = await new Promise((r) => {
+                const fr = new FileReader();
+                fr.onload = () => r(String(fr.result || coverData));
+                fr.onerror = () => r(coverData);
+                fr.readAsDataURL(cBlob);
+              });
+            }
           }
-        }
-      } catch (_) {}
-    }
+        } catch (_) {}
+      }
+      return coverData;
+    })();
+
+    const lyricsPromise = (track.lyrics || opts.skipLyrics)
+      ? Promise.resolve(track.lyrics || null)
+      : this.fetchTrackLyricsJson(track);
+
+    const [coverData, lyricsData] = await Promise.all([coverPromise, lyricsPromise]);
 
     const now = Date.now();
     return this.putRecord({
@@ -15726,6 +15944,7 @@ class SkienceOfflineVault {
       byteSize: blob.size,
       autoCached: Boolean(opts.autoCached),
       pinned: Boolean(opts.pinned),
+      lyrics: lyricsData || null,
       blob,
       savedAt: now,
       lastAccessedAt: now,
@@ -15775,7 +15994,13 @@ class SkienceOfflineVault {
     const saved = [];
     for (const f of files) {
       const { artist, title } = this.parseAudioFilename(f.name);
-      const duration = await this.readAudioDuration(f);
+      const [duration, embeddedLyrics] = await Promise.all([
+        this.readAudioDuration(f),
+        this.extractEmbeddedId3Lyrics(f)
+      ]);
+      const lyrics = embeddedLyrics || (title && navigator.onLine !== false
+        ? await this.fetchTrackLyricsJson({ title, artist, duration })
+        : null);
       const id = `local:${f.name}:${f.size}`;
       const meta = await this.putRecord({
         id,
@@ -15788,6 +16013,7 @@ class SkienceOfflineVault {
         streamType: "mp3",
         explicit: false,
         mimeType: f.type || "audio/mpeg",
+        lyrics: lyrics || null,
         blob: f,
         savedAt: Date.now()
       });
@@ -15823,6 +16049,18 @@ class SkienceMusicPlayer {
     this.stageVisible = false;
     this.isSeeking = false;
     this.isDrawerOpen = false;
+    this.lyricsOpen = false;
+    this._lyricsCache = new Map();
+    this._lyricsData = null;
+    this._lyricsOffsetMs = 0;
+    this._lyricsRaf = null;
+    this._activeLyricIdx = -2;
+    this._activeGapEl = null;
+    this._lyricsLineEls = [];
+    this._lyricsGapEls = [];
+    this._lyricsManualScroll = false;
+    this._lyricsManualTimer = null;
+    this._lyricsTrackKey = "";
     this._playToken = 0;
     this._resolvedCache = new Map();
     this._prefetchPromises = new Map();
@@ -16072,6 +16310,7 @@ class SkienceMusicPlayer {
   closeDrawer(restoreNav = true) {
     const section = document.getElementById("music-player-section");
     if (!section) return;
+    this.closeLyrics();
     section.classList.remove("drawer-open");
     document.body.classList.remove("music-drawer-open");
     document.body.style.overflow = "";
@@ -16436,6 +16675,41 @@ class SkienceMusicPlayer {
     document.getElementById("music-stage-close")?.addEventListener("click", () => {
       this.stageVisible = false;
       this.updateStageVisibility();
+    });
+
+    document.getElementById("music-btn-lyrics")?.addEventListener("click", () => {
+      this.toggleLyrics();
+    });
+    document.getElementById("music-lyrics-close")?.addEventListener("click", () => {
+      this.closeLyrics();
+    });
+    document.getElementById("music-lyrics-off-minus")?.addEventListener("click", () => {
+      this.setLyricsOffset(this._lyricsOffsetMs - 200);
+    });
+    document.getElementById("music-lyrics-off-plus")?.addEventListener("click", () => {
+      this.setLyricsOffset(this._lyricsOffsetMs + 200);
+    });
+    const lyricsScrollEl = document.getElementById("music-lyrics-scroll");
+    const lyricsResyncBtn = document.getElementById("music-lyrics-resync");
+    const markManualScroll = () => {
+      if (!this.lyricsOpen || !this._lyricsLineEls.length) return;
+      this._lyricsManualScroll = true;
+      lyricsScrollEl?.classList.add("manual-scrolling");
+      lyricsResyncBtn?.classList.remove("hidden");
+      clearTimeout(this._lyricsManualTimer);
+      this._lyricsManualTimer = setTimeout(() => {
+        if (!this.lyricsOpen) return;
+        this.clearLyricsManualScroll();
+        const target = this._activeGapEl?.el || (this._activeLyricIdx >= 0 ? this._lyricsLineEls[this._activeLyricIdx]?.el : null);
+        if (target) this.scrollLyricElementToCenter(target);
+      }, 6500);
+    };
+    lyricsScrollEl?.addEventListener("wheel", markManualScroll, { passive: true });
+    lyricsScrollEl?.addEventListener("touchstart", markManualScroll, { passive: true });
+    lyricsResyncBtn?.addEventListener("click", () => {
+      this.clearLyricsManualScroll();
+      const target = this._activeGapEl?.el || (this._activeLyricIdx >= 0 ? this._lyricsLineEls[this._activeLyricIdx]?.el : null);
+      if (target) this.scrollLyricElementToCenter(target);
     });
 
     document.getElementById("music-drawer-close")?.addEventListener("click", () => {
@@ -17394,6 +17668,7 @@ class SkienceMusicPlayer {
         <span><strong>Permanent Offline Vault</strong> • ${stats.trackCount} songs (${this.formatBytes(stats.totalBytes)}) saved forever on this device</span>
         <div class="music-dl-banner-actions">
           <button type="button" class="music-play-all-btn" id="dl-sync-all-btn" style="padding:6px 12px;font-size:0.78rem;">↓ Download Every Song</button>
+          <button type="button" class="auth-secondary-btn" id="dl-sync-lyrics-btn" style="padding:6px 12px;font-size:0.78rem;">♫ Sync Lyrics</button>
           <button type="button" class="auth-secondary-btn" id="dl-import-local-btn" style="padding:6px 12px;font-size:0.78rem;">+ Import Local MP3 / M4A</button>
         </div>
       `;
@@ -17401,6 +17676,9 @@ class SkienceMusicPlayer {
     banner.querySelector("#dl-sync-all-btn")?.addEventListener("click", (e) => {
       const all = this.getAllEverySongCandidates();
       this.downloadTracksBatch(all, { label: "Library & Home Hits", triggerBtn: e.currentTarget });
+    });
+    banner.querySelector("#dl-sync-lyrics-btn")?.addEventListener("click", (e) => {
+      this.syncMissingOfflineLyrics(e.currentTarget);
     });
     banner.querySelector("#dl-import-local-btn")?.addEventListener("click", () => {
       document.getElementById("music-local-import-input")?.click();
@@ -18047,6 +18325,11 @@ class SkienceMusicPlayer {
     } else if (this.mode === "youtube" && this.ytPlayer?.seekTo) {
       this.ytPlayer.seekTo(Math.max(0, seconds), true);
     }
+    if (this.lyricsOpen && Number.isFinite(seconds)) {
+      this._activeLyricIdx = -2;
+      this._activeGapEl = null;
+      this.updateLyricsSyncFrame(Math.max(0, seconds) * 1000, { instant: true });
+    }
   }
 
   pausePlayback() {
@@ -18094,6 +18377,10 @@ class SkienceMusicPlayer {
     if (saveBtn) saveBtn.classList.remove("hidden");
     if (addPlBtn) addPlBtn.classList.remove("hidden");
     this.updateSaveBtn();
+    this.updateLyricsHeader(track);
+    if (this.lyricsOpen) {
+      this.loadLyricsForTrack(track);
+    }
 
     if (!quiet && this.app?.dynamicIsland?.trigger) {
       this.app.dynamicIsland.trigger({
@@ -18125,6 +18412,14 @@ class SkienceMusicPlayer {
     document.getElementById("music-play-svg")?.classList.toggle("hidden", this.isPlaying);
     document.getElementById("music-pause-svg")?.classList.toggle("hidden", !this.isPlaying);
     this.app?.dynamicIsland?.syncMusic?.(this.currentTrack?.title, this.isPlaying);
+    if (this.lyricsOpen) {
+      if (this.isPlaying) {
+        this.startLyricsLoop();
+      } else {
+        this.stopLyricsLoop();
+        this.updateLyricsSyncFrame();
+      }
+    }
   }
 
   highlightActiveTrackRow() {
@@ -18132,6 +18427,411 @@ class SkienceMusicPlayer {
     document.querySelectorAll("#music-player-section .music-track-row").forEach((el) => {
       el.classList.toggle("active", curId && el.dataset.trackId === curId);
     });
+  }
+
+  toggleLyrics() {
+    if (this.lyricsOpen) this.closeLyrics();
+    else this.openLyrics();
+  }
+
+  openLyrics() {
+    const overlay = document.getElementById("music-lyrics-overlay");
+    if (!overlay) return;
+    if (!this.isDrawerOpen) this.openDrawer();
+    this.lyricsOpen = true;
+    overlay.classList.remove("hidden");
+    document.getElementById("music-btn-lyrics")?.classList.add("active");
+    this.clearLyricsManualScroll();
+    this.updateLyricsHeader(this.currentTrack);
+    this.loadLyricsForTrack(this.currentTrack);
+    if (this.isPlaying) this.startLyricsLoop();
+  }
+
+  closeLyrics() {
+    this.lyricsOpen = false;
+    this.stopLyricsLoop();
+    this.clearLyricsManualScroll();
+    document.getElementById("music-lyrics-overlay")?.classList.add("hidden");
+    document.getElementById("music-btn-lyrics")?.classList.remove("active");
+  }
+
+  clearLyricsManualScroll() {
+    this._lyricsManualScroll = false;
+    clearTimeout(this._lyricsManualTimer);
+    document.getElementById("music-lyrics-scroll")?.classList.remove("manual-scrolling");
+    document.getElementById("music-lyrics-resync")?.classList.add("hidden");
+  }
+
+  setLyricsOffset(offsetMs) {
+    const clamped = Math.max(-5000, Math.min(5000, Math.round(Number(offsetMs) || 0)));
+    this._lyricsOffsetMs = clamped;
+    const label = document.getElementById("music-lyrics-off-val");
+    if (label) {
+      const secs = clamped / 1000;
+      const sign = clamped > 0 ? "+" : "";
+      label.textContent = `${sign}${secs.toFixed(1)}s`;
+    }
+    this._activeLyricIdx = -2;
+    this._activeGapEl = null;
+    this.updateLyricsSyncFrame();
+  }
+
+  getLyricsTrackKey(track) {
+    if (!track) return "";
+    return `${String(track.id || "")}|${String(track.title || "").trim().toLowerCase()}|${String(track.artist || "").trim().toLowerCase()}`;
+  }
+
+  updateLyricsHeader(track) {
+    const titleEl = document.getElementById("music-lyrics-title");
+    const artistEl = document.getElementById("music-lyrics-artist");
+    const artEl = document.getElementById("music-lyrics-art");
+    const fallbackEl = document.getElementById("music-lyrics-art-fallback");
+    const bgA = document.getElementById("music-lyrics-bg-a");
+    const bgB = document.getElementById("music-lyrics-bg-b");
+
+    if (!track) {
+      if (titleEl) titleEl.textContent = "Pick a song";
+      if (artistEl) artistEl.textContent = "";
+      if (artEl) {
+        artEl.src = "";
+        artEl.style.opacity = "0";
+      }
+      if (fallbackEl) fallbackEl.style.opacity = "1";
+      if (bgA) { bgA.src = ""; bgA.style.opacity = "0"; }
+      if (bgB) { bgB.src = ""; bgB.style.opacity = "0"; }
+      return;
+    }
+
+    const cover = track.cover || "";
+    if (titleEl) titleEl.textContent = track.title || "Untitled";
+    if (artistEl) artistEl.textContent = track.artist || "";
+    if (artEl) {
+      artEl.style.opacity = cover ? "1" : "0";
+      if (artEl.src !== cover) artEl.src = cover;
+    }
+    if (fallbackEl) fallbackEl.style.opacity = cover ? "0" : "1";
+    if (bgA) {
+      bgA.style.opacity = cover ? "" : "0";
+      if (bgA.src !== cover) bgA.src = cover;
+    }
+    if (bgB) {
+      bgB.style.opacity = cover ? "" : "0";
+      if (bgB.src !== cover) bgB.src = cover;
+    }
+  }
+
+  async loadLyricsForTrack(track) {
+    const scrollEl = document.getElementById("music-lyrics-scroll");
+    const badgeEl = document.getElementById("music-lyrics-badge");
+    const key = this.getLyricsTrackKey(track);
+    this._lyricsTrackKey = key;
+    this._lyricsData = null;
+    this._lyricsLineEls = [];
+    this._lyricsGapEls = [];
+    this._activeLyricIdx = -2;
+    this._activeGapEl = null;
+    this.setLyricsOffset(0);
+
+    if (!track) {
+      if (badgeEl) badgeEl.classList.add("hidden");
+      if (scrollEl) scrollEl.innerHTML = `<div class="music-lyrics-status-msg">Play any song to see Apple Music–style synchronized lyrics.</div>`;
+      return;
+    }
+
+    const offlineMeta = this.offlineVault.getTrackMeta(track);
+    if (offlineMeta?.lyrics && (offlineMeta.lyrics.lines?.length || offlineMeta.lyrics.plain || offlineMeta.lyrics.instrumental)) {
+      this.renderLyricsView({ ...offlineMeta.lyrics, fromOfflineVault: true }, key);
+      return;
+    }
+
+    if (this._lyricsCache.has(key)) {
+      this.renderLyricsView(this._lyricsCache.get(key), key);
+      return;
+    }
+
+    if (badgeEl) badgeEl.classList.add("hidden");
+    if (scrollEl) {
+      scrollEl.innerHTML = `<div class="music-lyrics-status-msg">Loading synchronized lyrics for ${escapeHtml(track.title || "track")}...</div>`;
+    }
+
+    const fetched = await this.offlineVault.fetchTrackLyricsJson(track);
+    if (this._lyricsTrackKey !== key) return;
+
+    const result = fetched || { found: false, lines: [], plain: "" };
+    if (result.found) {
+      this._lyricsCache.set(key, result);
+      if (offlineMeta && !offlineMeta.lyrics) {
+        this.offlineVault.updateTrackLyrics(offlineMeta.id || track, result).catch(() => {});
+      }
+    }
+    this.renderLyricsView(result, key);
+  }
+
+  createLyricsGapEl(startMs, endMs) {
+    const gapEl = document.createElement("div");
+    gapEl.className = "music-lyric-gap";
+    gapEl.innerHTML = "<span></span><span></span><span></span>";
+    return { el: gapEl, startMs, endMs };
+  }
+
+  renderLyricsView(data, expectedKey) {
+    if (expectedKey && this._lyricsTrackKey !== expectedKey) return;
+    const scrollEl = document.getElementById("music-lyrics-scroll");
+    const badgeEl = document.getElementById("music-lyrics-badge");
+    if (!scrollEl) return;
+
+    this._lyricsData = data || { found: false, lines: [], plain: "" };
+    this._lyricsLineEls = [];
+    this._lyricsGapEls = [];
+    this._activeLyricIdx = -2;
+    this._activeGapEl = null;
+    scrollEl.innerHTML = "";
+
+    const lines = Array.isArray(this._lyricsData.lines) ? this._lyricsData.lines : [];
+    const plainText = String(this._lyricsData.plain || "").trim();
+
+    if (badgeEl) {
+      let badgeText = "";
+      if (this._lyricsData.instrumental) badgeText = "Instrumental";
+      else if (lines.length && this._lyricsData.hasWordSync) badgeText = this._lyricsData.fromOfflineVault ? "Offline Word Sync" : "Word Sync";
+      else if (lines.length) badgeText = this._lyricsData.fromOfflineVault ? "Offline Sync" : "Synced";
+      else if (plainText) badgeText = "Lyrics";
+      badgeEl.textContent = badgeText;
+      badgeEl.classList.toggle("hidden", !badgeText);
+    }
+
+    if (this._lyricsData.instrumental) {
+      scrollEl.innerHTML = `<div class="music-lyrics-status-msg">♪ Instrumental track — enjoy the music.</div>`;
+      return;
+    }
+
+    if (lines.length) {
+      const frag = document.createDocumentFragment();
+      if (lines[0].timeMs > 2800) {
+        const introGap = this.createLyricsGapEl(0, lines[0].timeMs);
+        this._lyricsGapEls.push(introGap);
+        frag.appendChild(introGap.el);
+      }
+
+      lines.forEach((line, idx) => {
+        const lineEl = document.createElement("div");
+        lineEl.className = "music-lyric-line";
+        lineEl.dataset.lyricIdx = String(idx);
+
+        const wordObjs = [];
+        if (Array.isArray(line.words) && line.words.length > 0) {
+          line.words.forEach((w, wIdx) => {
+            const wSpan = document.createElement("span");
+            wSpan.className = "music-lyric-word";
+            wSpan.textContent = w.text || "";
+            lineEl.appendChild(wSpan);
+            if (wIdx < line.words.length - 1 && !/\s$/.test(w.text || "")) {
+              lineEl.appendChild(document.createTextNode(" "));
+            }
+            wordObjs.push({
+              el: wSpan,
+              startMs: Number(w.startMs) || 0,
+              endMs: Number(w.endMs) || (Number(w.startMs) || 0) + 250,
+              _state: -1
+            });
+          });
+        } else {
+          lineEl.textContent = line.text || "";
+        }
+
+        lineEl.addEventListener("click", () => {
+          this.clearLyricsManualScroll();
+          const targetSec = Math.max(0, (Number(line.timeMs) || 0) / 1000);
+          this.seekTo(targetSec);
+          if (!this.isPlaying) {
+            if (this.mode === "audio") this.audio.play().catch(() => {});
+            else if (this.mode === "youtube") this.ytPlayer?.playVideo?.();
+          }
+        });
+
+        frag.appendChild(lineEl);
+        this._lyricsLineEls.push({
+          el: lineEl,
+          timeMs: Number(line.timeMs) || 0,
+          endMs: Number(line.endMs) || (Number(line.timeMs) || 0) + 4500,
+          words: wordObjs
+        });
+
+        if (idx + 1 < lines.length) {
+          const lineEnd = Number(line.endMs) || Number(line.timeMs) || 0;
+          const nextStart = Number(lines[idx + 1].timeMs) || 0;
+          if (nextStart - lineEnd > 4500) {
+            const interGap = this.createLyricsGapEl(lineEnd, nextStart);
+            this._lyricsGapEls.push(interGap);
+            frag.appendChild(interGap.el);
+          }
+        }
+      });
+
+      scrollEl.appendChild(frag);
+      this.updateLyricsSyncFrame(this.getCurrentTime() * 1000, { instant: true });
+      if (this.isPlaying) this.startLyricsLoop();
+      return;
+    }
+
+    if (plainText) {
+      const frag = document.createDocumentFragment();
+      plainText.split(/\r?\n/).forEach((rawLine) => {
+        const t = rawLine.trim();
+        if (!t) return;
+        const pEl = document.createElement("div");
+        pEl.className = "music-lyric-line is-plain";
+        pEl.textContent = t;
+        frag.appendChild(pEl);
+      });
+      scrollEl.appendChild(frag);
+      return;
+    }
+
+    const offlineMsg = typeof navigator !== "undefined" && navigator.onLine === false
+      ? "You are offline and this track doesn't have cached lyrics yet. Reconnect once and tap ♫ Sync Lyrics in Downloads."
+      : "Synchronized lyrics aren't available for this track yet.";
+    scrollEl.innerHTML = `<div class="music-lyrics-status-msg">${offlineMsg}</div>`;
+  }
+
+  scrollLyricElementToCenter(el, instant = false) {
+    const container = document.getElementById("music-lyrics-scroll");
+    if (!container || !el || this._lyricsManualScroll) return;
+    const cRect = container.getBoundingClientRect();
+    if (!cRect.height) return;
+    const eRect = el.getBoundingClientRect();
+    const delta = (eRect.top - cRect.top) - cRect.height * 0.36 + eRect.height * 0.5;
+    const targetTop = Math.max(0, container.scrollTop + delta);
+    container.scrollTo({ top: targetTop, behavior: instant ? "auto" : "smooth" });
+  }
+
+  startLyricsLoop() {
+    if (this._lyricsRaf || !this.lyricsOpen) return;
+    const tick = () => {
+      if (!this.lyricsOpen || !this.isPlaying) {
+        this._lyricsRaf = null;
+        return;
+      }
+      this.updateLyricsSyncFrame();
+      this._lyricsRaf = requestAnimationFrame(tick);
+    };
+    this._lyricsRaf = requestAnimationFrame(tick);
+  }
+
+  stopLyricsLoop() {
+    if (this._lyricsRaf) {
+      cancelAnimationFrame(this._lyricsRaf);
+      this._lyricsRaf = null;
+    }
+  }
+
+  updateLyricsSyncFrame(overrideMs = null, { instant = false } = {}) {
+    if (!this.lyricsOpen || !this._lyricsLineEls.length) return;
+    const rawMs = Number.isFinite(overrideMs) ? overrideMs : this.getCurrentTime() * 1000;
+    const nowMs = rawMs + this._lyricsOffsetMs;
+
+    const activeGap = this._lyricsGapEls.find((g) => nowMs >= g.startMs && nowMs < g.endMs) || null;
+    let nextIdx = -1;
+    if (!activeGap) {
+      for (let i = 0; i < this._lyricsLineEls.length; i++) {
+        if (nowMs >= this._lyricsLineEls[i].timeMs) nextIdx = i;
+        else break;
+      }
+    } else {
+      for (let i = 0; i < this._lyricsLineEls.length; i++) {
+        if (this._lyricsLineEls[i].endMs <= nowMs) nextIdx = i;
+        else break;
+      }
+    }
+
+    const lineTargetIdx = activeGap ? -1 : nextIdx;
+    const pastBoundaryIdx = activeGap ? nextIdx : (lineTargetIdx - 1);
+
+    if (lineTargetIdx !== this._activeLyricIdx || activeGap !== this._activeGapEl) {
+      this._activeLyricIdx = lineTargetIdx;
+      this._activeGapEl = activeGap;
+
+      this._lyricsLineEls.forEach((item, idx) => {
+        const isActive = idx === lineTargetIdx;
+        const isPast = idx <= pastBoundaryIdx;
+        item.el.classList.toggle("is-active", isActive);
+        item.el.classList.toggle("is-past", !isActive && isPast);
+        if (!isActive && item.words.length) {
+          item.words.forEach((w) => {
+            if (w._state !== 0) {
+              w.el.classList.remove("is-active", "is-past");
+              w._state = 0;
+            }
+          });
+        }
+      });
+
+      this._lyricsGapEls.forEach((g) => {
+        g.el.classList.toggle("is-active", g === activeGap);
+      });
+
+      const scrollTarget = activeGap ? activeGap.el : (lineTargetIdx >= 0 ? this._lyricsLineEls[lineTargetIdx].el : null);
+      if (scrollTarget) this.scrollLyricElementToCenter(scrollTarget, instant);
+    }
+
+    if (lineTargetIdx >= 0) {
+      const activeLine = this._lyricsLineEls[lineTargetIdx];
+      if (activeLine?.words?.length) {
+        for (let i = 0; i < activeLine.words.length; i++) {
+          const w = activeLine.words[i];
+          const nextWord = activeLine.words[i + 1];
+          let targetState = 0; // 0 = upcoming, 1 = active, 2 = past
+          if (nowMs >= w.endMs || (nextWord && nowMs >= nextWord.startMs)) {
+            targetState = 2;
+          } else if (nowMs >= w.startMs) {
+            targetState = 1;
+          }
+          if (w._state !== targetState) {
+            w._state = targetState;
+            w.el.classList.toggle("is-active", targetState === 1);
+            w.el.classList.toggle("is-past", targetState === 2);
+          }
+        }
+      }
+    }
+  }
+
+  async syncMissingOfflineLyrics(triggerBtn) {
+    const tracks = this.offlineVault.listTracks().filter((t) => !t.lyrics && t.title);
+    if (!tracks.length) {
+      this._lastOfflineStatus = "All offline songs already have synced lyrics cached.";
+      this.renderDownloads();
+      return;
+    }
+    const origText = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = `Lyrics 0/${tracks.length}...`;
+    }
+    let syncedCount = 0;
+    for (let i = 0; i < tracks.length; i += 3) {
+      const batch = tracks.slice(i, i + 3);
+      await Promise.all(batch.map(async (tr) => {
+        const found = await this.offlineVault.fetchTrackLyricsJson(tr);
+        if (found) {
+          await this.offlineVault.updateTrackLyrics(tr.id, found);
+          syncedCount++;
+        }
+      }));
+      if (triggerBtn) {
+        const doneCount = Math.min(tracks.length, i + batch.length);
+        triggerBtn.textContent = `Lyrics ${doneCount}/${tracks.length}...`;
+      }
+    }
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origText;
+    }
+    this._lastOfflineStatus = `Synced lyrics offline for ${syncedCount} of ${tracks.length} downloaded song${tracks.length === 1 ? "" : "s"}.`;
+    if (this.lyricsOpen && this.currentTrack) {
+      this.loadLyricsForTrack(this.currentTrack);
+    }
+    if (this.currentView === "downloads") this.renderDownloads();
   }
 }
 

@@ -27,13 +27,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=92.0">
+  <link rel="stylesheet" href="ios27.css?v=93.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
     // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=175', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=176', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});
       }).catch(() => {});
     }
@@ -768,6 +768,40 @@
           <div id="music-yt-host"></div>
         </div>
 
+        <!-- Apple Music Style Synchronized Lyrics Overlay -->
+        <div class="music-lyrics-overlay hidden" id="music-lyrics-overlay" aria-label="Synchronized lyrics">
+          <div class="music-lyrics-bg">
+            <img class="music-lyrics-bg-img music-lyrics-bg-a" id="music-lyrics-bg-a" src="" alt="" />
+            <img class="music-lyrics-bg-img music-lyrics-bg-b" id="music-lyrics-bg-b" src="" alt="" />
+          </div>
+          <div class="music-lyrics-scrim"></div>
+          <button type="button" class="music-lyrics-close-btn" id="music-lyrics-close" title="Close Lyrics">&times;</button>
+
+          <aside class="music-lyrics-meta-col">
+            <div class="music-lyrics-art-frame">
+              <img id="music-lyrics-art" src="" alt="" onerror="this.style.opacity='0'" />
+              <div class="music-lyrics-art-fallback" id="music-lyrics-art-fallback">♪</div>
+            </div>
+            <div class="music-lyrics-track-info">
+              <h2 class="music-lyrics-title" id="music-lyrics-title">Pick a song</h2>
+              <p class="music-lyrics-artist" id="music-lyrics-artist"></p>
+              <div class="music-lyrics-badges-row">
+                <span class="music-lyrics-source-badge hidden" id="music-lyrics-badge">Synced</span>
+                <div class="music-lyrics-offset-pill" title="Adjust lyric timing">
+                  <button type="button" id="music-lyrics-off-minus" aria-label="Delay lyrics by 0.2s">-0.2s</button>
+                  <span id="music-lyrics-off-val">0.0s</span>
+                  <button type="button" id="music-lyrics-off-plus" aria-label="Advance lyrics by 0.2s">+0.2s</button>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <div class="music-lyrics-stage-col">
+            <div class="music-lyrics-scroll" id="music-lyrics-scroll"></div>
+            <button type="button" class="music-lyrics-resync-btn hidden" id="music-lyrics-resync">↻ Sync to current</button>
+          </div>
+        </div>
+
         <!-- Bottom Persistent Player Transport Bar -->
         <div class="music-player-bar" id="music-player-bar">
           <div class="music-now-playing" id="music-now-playing">
@@ -813,6 +847,9 @@
           </div>
 
           <div class="music-controls-right">
+            <button type="button" class="music-ctrl-icon" id="music-btn-lyrics" title="Synchronized Lyrics">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.2h11a1.2 1.2 0 0 1 1.2 1.2v6.4a1.2 1.2 0 0 1-1.2 1.2H6.5L3.3 14v-2H2.5a1.2 1.2 0 0 1-1.2-1.2V4.4a1.2 1.2 0 0 1 1.2-1.2z"/><circle cx="6.1" cy="8.1" r="1" fill="currentColor" stroke="none"/><path d="M7.1 8.1V5.7l3.1-.5v2.7"/><circle cx="9.2" cy="8.3" r="1" fill="currentColor" stroke="none"/></svg>
+            </button>
             <button type="button" class="music-ctrl-icon" id="music-btn-stage" title="Show player video / status">
               <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9.5" cy="5.5" r="2.5"/><path d="M7.5 7.5 3.5 11.5l1 1 4-4"/><line x1="2.5" y1="13.5" x2="5" y2="11"/></svg>
             </button>
@@ -1796,6 +1833,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=175.0"></script>
+  <script src="app.js?v=176.0"></script>
 </body>
 </html>

@@ -1262,6 +1262,336 @@ async function handleImportPlaylist(rawUrl, cursor = "") {
   throw makeApiError("Unsupported playlist link. Paste a public Spotify, YouTube Music, or Tidal playlist URL.", 400);
 }
 
+function parseYamlScalar(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try {
+      return JSON.parse(s);
+    } catch (_) {
+      return s.slice(1, -1);
+    }
+  }
+  return s;
+}
+
+function parseLrcLibLyricsFile(yamlText) {
+  const rawLines = String(yamlText || "").split(/\r?\n/);
+  const parsed = [];
+  let inLines = false;
+  let inWords = false;
+  let curLine = null;
+  let curWord = null;
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (!inLines) {
+      if (trimmed === "lines:") inLines = true;
+      continue;
+    }
+
+    if (rawLine.startsWith("- text:")) {
+      if (curLine) parsed.push(curLine);
+      curWord = null;
+      inWords = false;
+      curLine = {
+        timeMs: 0,
+        endMs: 0,
+        text: parseYamlScalar(rawLine.slice(7)),
+        words: [],
+      };
+      continue;
+    }
+    if (!curLine) continue;
+
+    if (trimmed === "words:") {
+      inWords = true;
+      curWord = null;
+      continue;
+    }
+
+    if (inWords && rawLine.startsWith("  - text:")) {
+      curWord = {
+        text: parseYamlScalar(rawLine.slice(9)),
+        startMs: 0,
+        endMs: 0,
+      };
+      curLine.words.push(curWord);
+      continue;
+    }
+
+    if (inWords && curWord && rawLine.startsWith("    ")) {
+      if (trimmed.startsWith("start_ms:")) {
+        curWord.startMs = Math.max(0, Number(trimmed.slice(9).trim()) || 0);
+      } else if (trimmed.startsWith("end_ms:")) {
+        curWord.endMs = Math.max(0, Number(trimmed.slice(7).trim()) || 0);
+      }
+      continue;
+    }
+
+    if (rawLine.startsWith("  ")) {
+      inWords = false;
+      if (trimmed.startsWith("start_ms:")) {
+        curLine.timeMs = Math.max(0, Number(trimmed.slice(9).trim()) || 0);
+      } else if (trimmed.startsWith("end_ms:")) {
+        curLine.endMs = Math.max(0, Number(trimmed.slice(7).trim()) || 0);
+      }
+    }
+  }
+  if (curLine) parsed.push(curLine);
+
+  const lines = parsed.filter((l) => String(l.text || "").trim().length > 0);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const nextLine = lines[i + 1];
+    if (!line.endMs || line.endMs <= line.timeMs) {
+      line.endMs = nextLine ? Math.max(line.timeMs + 400, nextLine.timeMs) : line.timeMs + 4500;
+    }
+    if (Array.isArray(line.words) && line.words.length) {
+      for (let w = 0; w < line.words.length; w++) {
+        const word = line.words[w];
+        const nextWord = line.words[w + 1];
+        if (!word.endMs || word.endMs <= word.startMs) {
+          word.endMs = nextWord ? Math.max(word.startMs + 80, nextWord.startMs) : Math.max(word.startMs + 180, line.endMs);
+        }
+      }
+    } else {
+      delete line.words;
+    }
+  }
+  return lines;
+}
+
+function parseSyncedLrcText(lrcText) {
+  const out = [];
+  const rawLines = String(lrcText || "").split(/\r?\n/);
+  const tagRe = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  for (const raw of rawLines) {
+    const timestamps = [];
+    let match;
+    tagRe.lastIndex = 0;
+    while ((match = tagRe.exec(raw)) !== null) {
+      const mins = Number(match[1]) || 0;
+      const secs = Number(match[2]) || 0;
+      const fracRaw = String(match[3] || "0");
+      const ms = fracRaw.length === 3 ? Number(fracRaw) : fracRaw.length === 2 ? Number(fracRaw) * 10 : Number(fracRaw) * 100;
+      timestamps.push(mins * 60000 + secs * 1000 + (ms || 0));
+    }
+    if (!timestamps.length) continue;
+    const text = raw.replace(/\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g, "").trim();
+    if (!text) continue;
+    for (const timeMs of timestamps) {
+      out.push({ timeMs, endMs: 0, text });
+    }
+  }
+  out.sort((a, b) => a.timeMs - b.timeMs);
+  for (let i = 0; i < out.length; i++) {
+    const next = out[i + 1];
+    out[i].endMs = next ? Math.max(out[i].timeMs + 400, next.timeMs) : out[i].timeMs + 4500;
+  }
+  return out;
+}
+
+function buildLyricsResultFromLrcLib(item, sourceName = "lrclib") {
+  if (!item || typeof item !== "object") return null;
+  const wordLines = item.lyricsfile ? parseLrcLibLyricsFile(item.lyricsfile) : [];
+  const lrcLines = !wordLines.length && item.syncedLyrics ? parseSyncedLrcText(item.syncedLyrics) : [];
+  const lines = wordLines.length ? wordLines : lrcLines;
+  const hasWordSync = wordLines.some((l) => Array.isArray(l.words) && l.words.length > 0);
+  const plain = String(item.plainLyrics || "").trim() || lines.map((l) => l.text).join("\n");
+  const instrumental = Boolean(item.instrumental) && !lines.length && !plain;
+  if (!lines.length && !plain && !instrumental) return null;
+  return {
+    found: true,
+    source: sourceName,
+    trackName: item.trackName || item.name || "",
+    artistName: item.artistName || "",
+    instrumental,
+    hasWordSync,
+    lines,
+    plain,
+  };
+}
+
+function scoreLrcLibCandidate(cand, cleanTitle, primaryArtist, targetDuration) {
+  if (!cand || (!cand.lyricsfile && !cand.syncedLyrics && !cand.plainLyrics && !cand.instrumental)) return -1;
+  const candTitle = normalizeTokens(cand.trackName || cand.name || "").join(" ");
+  const reqTitle = normalizeTokens(cleanTitle).join(" ");
+  const candArtist = stripSongDecorations(cand.artistName || "");
+  const reqArtist = stripSongDecorations(primaryArtist || "");
+
+  let score = 0;
+  if (reqTitle && candTitle === reqTitle) score += 60;
+  else if (reqTitle && (candTitle.includes(reqTitle) || reqTitle.includes(candTitle))) score += 35;
+  else {
+    const reqSet = new Set(reqTitle.split(" ").filter(Boolean));
+    const candToks = candTitle.split(" ").filter(Boolean);
+    const hits = candToks.filter((t) => reqSet.has(t)).length;
+    if (!hits) return -1;
+    score += hits * 10;
+  }
+
+  if (reqArtist && (candArtist === reqArtist || candArtist.includes(reqArtist) || reqArtist.includes(candArtist))) {
+    score += 45;
+  }
+  if (targetDuration > 0 && Number(cand.duration) > 0) {
+    const diff = Math.abs(Number(cand.duration) - targetDuration);
+    if (diff <= 4) score += 25;
+    else if (diff <= 12) score += 10;
+    else if (diff > 45) score -= 25;
+  }
+  const lf = String(cand.lyricsfile || "");
+  if (lf.includes("words:")) score += 32;
+  else if (lf) score += 20;
+  else if (cand.syncedLyrics) score += 12;
+  return score;
+}
+
+async function fetchYtmLyricsFallback(videoId) {
+  const vid = String(videoId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(vid)) return null;
+  try {
+    const ytmHeaders = {
+      "Content-Type": "application/json",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      Origin: YTM_BASE,
+    };
+    const nextData = await fetchJson(
+      `${YTM_BASE}/youtubei/v1/next?prettyPrint=false`,
+      {
+        method: "POST",
+        headers: ytmHeaders,
+        body: JSON.stringify({
+          context: { client: { clientName: "WEB_REMIX", clientVersion: "1.20241127.01.00" } },
+          videoId: vid,
+        }),
+      },
+      4500,
+    );
+    const match = JSON.stringify(nextData).match(/MPLYt_[^"\\]+/);
+    if (!match) return null;
+    const browseData = await fetchJson(
+      `${YTM_BASE}/youtubei/v1/browse?prettyPrint=false`,
+      {
+        method: "POST",
+        headers: ytmHeaders,
+        body: JSON.stringify({
+          context: { client: { clientName: "WEB_REMIX", clientVersion: "1.20241127.01.00" } },
+          browseId: match[0],
+        }),
+      },
+      4500,
+    );
+    const text = (browseData?.contents?.sectionListRenderer?.contents || [])
+      .map((c) => (c?.musicDescriptionShelfRenderer?.description?.runs || []).map((r) => r?.text || "").join(""))
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    if (!text) return null;
+    return {
+      found: true,
+      source: "ytm",
+      trackName: "",
+      artistName: "",
+      instrumental: false,
+      hasWordSync: false,
+      lines: [],
+      plain: text,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function handleLyrics(title, artist, album = "", duration = 0, videoId = "") {
+  const cleanTitle = stripMovieFromTag(String(title || "").trim()) || String(title || "").trim();
+  const baseTitle = cleanTitle.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim() || cleanTitle;
+  const cleanArtist = String(artist || "").trim();
+  const primaryArtist = cleanArtist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]?.trim() || cleanArtist;
+  const targetDur = Math.round(Number(duration) || 0);
+  if (!baseTitle && !videoId) {
+    return { found: false, source: "", instrumental: false, hasWordSync: false, lines: [], plain: "" };
+  }
+
+  const headers = { "User-Agent": "skience.io/1.0 (https://skienceisthebest.vercel.app)" };
+
+  let directFallback = null;
+
+  // 1. Direct exact LRCLIB lookup
+  if (baseTitle && primaryArtist) {
+    try {
+      const u = new URL("https://lrclib.net/api/get");
+      u.searchParams.set("artist_name", primaryArtist);
+      u.searchParams.set("track_name", baseTitle);
+      if (album) u.searchParams.set("album_name", String(album).trim());
+      if (targetDur > 0) u.searchParams.set("duration", String(targetDur));
+      const direct = await fetchJson(u.toString(), { headers }, 4500);
+      const parsed = buildLyricsResultFromLrcLib(direct, "lrclib");
+      if (parsed && parsed.hasWordSync) return parsed;
+      if (parsed && (parsed.lines.length || parsed.plain || parsed.instrumental)) {
+        directFallback = parsed;
+      }
+    } catch (_) {}
+  }
+
+  // 2. Scored LRCLIB search fallback (upgrades to word-sync at close duration or recovers feat./remix/non-English titles)
+  try {
+    const searches = [];
+    if (baseTitle && primaryArtist) {
+      const su = new URL("https://lrclib.net/api/search");
+      su.searchParams.set("track_name", baseTitle);
+      su.searchParams.set("artist_name", primaryArtist);
+      searches.push(fetchJson(su.toString(), { headers }, 4500));
+    }
+    const qUrl = new URL("https://lrclib.net/api/search");
+    qUrl.searchParams.set("q", `${primaryArtist} ${baseTitle}`.trim());
+    searches.push(fetchJson(qUrl.toString(), { headers }, 4500));
+
+    const results = await Promise.allSettled(searches);
+    const allCands = [];
+    for (const r of results) {
+      if (r.status === "fulfilled" && Array.isArray(r.value)) allCands.push(...r.value);
+    }
+    const ranked = allCands
+      .map((c) => ({ c, s: scoreLrcLibCandidate(c, baseTitle, primaryArtist, targetDur) }))
+      .filter((x) => x.s >= 35)
+      .sort((a, b) => b.s - a.s);
+    for (const entry of ranked) {
+      const parsed = buildLyricsResultFromLrcLib(entry.c, "lrclib");
+      if (!parsed) continue;
+      if (directFallback?.lines?.length) {
+        const candDur = Number(entry.c?.duration) || 0;
+        const durClose = !targetDur || !candDur || Math.abs(candDur - targetDur) <= 8;
+        if (parsed.hasWordSync && durClose) return parsed;
+        continue;
+      }
+      if (directFallback && !parsed.lines.length) continue;
+      return parsed;
+    }
+  } catch (_) {}
+
+  if (directFallback) return directFallback;
+
+  // 3. YouTube Music lyrics tab fallback
+  let fallbackVid = String(videoId || "").trim();
+  if (!fallbackVid && baseTitle) {
+    try {
+      const resolved = await resolveYouTubeIds(baseTitle, primaryArtist, album, targetDur);
+      fallbackVid = resolved?.youtubeIds?.[0] || "";
+    } catch (_) {}
+  }
+  if (fallbackVid) {
+    const ytmLyrics = await fetchYtmLyricsFallback(fallbackVid);
+    if (ytmLyrics) return ytmLyrics;
+  }
+
+  return { found: false, source: "", instrumental: false, hasWordSync: false, lines: [], plain: "" };
+}
+
 module.exports = async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -1290,6 +1620,17 @@ module.exports = async (req, res) => {
     if (action === "resolve") {
       return res.status(200).json(
         await resolveYouTubeIds(query.title || "", query.artist || "", query.album || "", Number(query.duration) || 0),
+      );
+    }
+    if (action === "lyrics") {
+      return res.status(200).json(
+        await handleLyrics(
+          query.title || "",
+          query.artist || "",
+          query.album || "",
+          Number(query.duration) || 0,
+          query.videoId || "",
+        ),
       );
     }
     if (action === "import-playlist") {
