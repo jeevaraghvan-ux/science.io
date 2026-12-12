@@ -27,13 +27,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=95.0">
+  <link rel="stylesheet" href="ios27.css?v=98.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
     // Register Network-First PWA Service Worker so the app & cached offline music work without internet
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=180', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=181', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});
       }).catch(() => {});
     }
@@ -1264,10 +1264,6 @@
           <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6V1.8h8V6M4 12H2.2a1.2 1.2 0 0 1-1.2-1.2V7.2A1.2 1.2 0 0 1 2.2 6h11.6A1.2 1.2 0 0 1 15 7.2v3.6a1.2 1.2 0 0 1-1.2 1.2H12"/><rect x="4" y="9.5" width="8" height="4.7"/></svg>
           Print
         </button>
-        <button class="btn-modal-action secondary hidden" id="modal-redirect-btn" type="button">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6.5 3.5H3.2A1.2 1.2 0 0 0 2 4.7v8.1A1.2 1.2 0 0 0 3.2 14h8.1a1.2 1.2 0 0 0 1.2-1.2V9.5"/><path d="M9.5 2H14v4.5"/><line x1="14" y1="2" x2="7.5" y2="8.5"/></svg>
-          <span id="modal-redirect-btn-label">External Link</span>
-        </button>
         <span class="modal-copyright-protected-badge" style="font-size: 0.82rem; font-weight: 500; color: rgba(255, 255, 255, 0.7); display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.15);">
           <span style="color: #60a5fa;">©</span> Copyright
         </span>
@@ -1832,6 +1828,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=180.0"></script>
+  <script src="app.js?v=181.0"></script>
 </body>
 </html>

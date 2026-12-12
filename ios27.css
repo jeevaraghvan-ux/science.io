@@ -3792,41 +3792,6 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   -webkit-user-select: none !important;
 }
 
-/* Custom Redirect Button on Carousel Square Cards & Modal Footer */
-.card-buttons-stack.has-redirect {
-  gap: 5px !important;
-}
-
-.card-buttons-stack.has-redirect .card-action-btn {
-  padding: 6px 12px !important;
-  font-size: 0.78rem !important;
-  border-radius: 8px !important;
-}
-
-.card-action-btn.btn-card-redirect {
-  background: #20242c !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  color: #f4f4f5 !important;
-  box-shadow: none !important;
-}
-
-.card-action-btn.btn-card-redirect:hover {
-  background: #2b313c !important;
-  border-color: rgba(255, 255, 255, 0.34) !important;
-  color: #ffffff !important;
-}
-
-#modal-redirect-btn {
-  background: #242429 !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  color: #f4f4f5 !important;
-}
-
-#modal-redirect-btn:hover {
-  background: #303038 !important;
-  border-color: rgba(255, 255, 255, 0.34) !important;
-}
-
 /* ==========================================================================
    MUSIC PLAYER TAB (Matching Midnight Wave & Horizontal Shelf UI)
    ========================================================================== */
