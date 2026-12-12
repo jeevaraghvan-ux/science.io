@@ -68,9 +68,10 @@ module.exports = async (req, res) => {
   try {
     const stored = await readSupaDoc(docId);
     let playlists = Array.isArray(stored?.playlists) ? stored.playlists : [];
+    let savedTracks = Array.isArray(stored?.savedTracks) ? stored.savedTracks : [];
 
     if (req.method === "GET") {
-      return res.status(200).json({ playlists });
+      return res.status(200).json({ playlists, savedTracks });
     }
 
     if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
@@ -99,7 +100,11 @@ module.exports = async (req, res) => {
       const targetId = String(body.playlistId || "");
       const track = sanitizeTrack(body.track);
       const pl = playlists.find((p) => String(p.id) === targetId);
-      if (pl && track) {
+      if (!pl) {
+        return res.status(404).json({ error: "Playlist not found. Refresh playlists and try again." });
+      }
+      if (track) {
+        if (!Array.isArray(pl.tracks)) pl.tracks = [];
         if (!pl.tracks.some((t) => String(t.id) === String(track.id))) {
           pl.tracks.push(track);
           if (!pl.cover && track.cover) pl.cover = track.cover;
@@ -108,16 +113,51 @@ module.exports = async (req, res) => {
       }
     } else if (action === "removeTrack") {
       const targetId = String(body.playlistId || "");
-      const idx = Number(body.trackIndex);
       const pl = playlists.find((p) => String(p.id) === targetId);
-      if (pl && Number.isInteger(idx) && idx >= 0 && idx < pl.tracks.length) {
+      if (!pl) {
+        return res.status(404).json({ error: "Playlist not found." });
+      }
+      if (!Array.isArray(pl.tracks)) pl.tracks = [];
+      const trackId = body.trackId != null ? String(body.trackId) : "";
+      let idx = trackId ? pl.tracks.findIndex((t) => String(t.id) === trackId) : -1;
+      if (idx < 0 && Number.isInteger(Number(body.trackIndex))) {
+        idx = Number(body.trackIndex);
+      }
+      if (idx >= 0 && idx < pl.tracks.length) {
         pl.tracks.splice(idx, 1);
         pl.updatedAt = new Date().toISOString();
       }
+    } else if (action === "toggleSave") {
+      const track = sanitizeTrack(body.track);
+      if (track) {
+        const existsIdx = savedTracks.findIndex((t) => String(t.id) === String(track.id));
+        const wantSaved = typeof body.saved === "boolean" ? body.saved : existsIdx < 0;
+        if (wantSaved && existsIdx < 0) {
+          savedTracks.unshift(track);
+        } else if (!wantSaved && existsIdx >= 0) {
+          savedTracks.splice(existsIdx, 1);
+        }
+        savedTracks = savedTracks.slice(0, 500);
+      }
+    } else if (action === "mergeSaved") {
+      const incoming = (Array.isArray(body.tracks) ? body.tracks : []).map(sanitizeTrack).filter(Boolean);
+      const seen = new Set(savedTracks.map((t) => String(t.id)));
+      for (const tr of incoming) {
+        if (!seen.has(String(tr.id))) {
+          seen.add(String(tr.id));
+          savedTracks.push(tr);
+        }
+      }
+      savedTracks = savedTracks.slice(0, 500);
     }
 
-    await writeSupaDoc(docId, { uid: user.uid, playlists });
-    return res.status(200).json({ success: true, playlists });
+    await writeSupaDoc(docId, {
+      uid: user.uid,
+      playlists,
+      savedTracks,
+      updatedAt: new Date().toISOString(),
+    });
+    return res.status(200).json({ success: true, playlists, savedTracks });
   } catch (err) {
     return res.status(500).json({ error: err?.message || "Playlist storage error" });
   }

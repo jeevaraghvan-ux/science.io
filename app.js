@@ -16055,12 +16055,16 @@ class SkienceMusicPlayer {
     this._lyricsOffsetMs = 0;
     this._lyricsRaf = null;
     this._activeLyricIdx = -2;
+    this._lyricsRenderedPastEnd = -2;
+    this._lyricsLastRafTs = 0;
+    this._lyricsCanvasCover = null;
     this._activeGapEl = null;
     this._lyricsLineEls = [];
     this._lyricsGapEls = [];
     this._lyricsManualScroll = false;
     this._lyricsManualTimer = null;
     this._lyricsTrackKey = "";
+    this._openPlaylistId = "";
     this._playToken = 0;
     this._resolvedCache = new Map();
     this._prefetchPromises = new Map();
@@ -16305,6 +16309,7 @@ class SkienceMusicPlayer {
       b.classList.toggle("active", b.id === "nav-btn-music");
     });
     if (this.currentView === "library") this.renderLibrary();
+    this.app?.authManager?.refreshPlaylistsIfStale(5000);
   }
 
   closeDrawer(restoreNav = true) {
@@ -16507,6 +16512,9 @@ class SkienceMusicPlayer {
       btn.textContent = isNowSaved ? "♥" : "♡";
     });
     if (this.currentView === "library") this.renderLibrary();
+    if (this.app?.authManager?.isSignedIn() && navigator.onLine !== false) {
+      this.app.authManager.playlistAction({ action: "toggleSave", track, saved: isNowSaved }).catch(() => {});
+    }
   }
 
   recordRecentTrack(track) {
@@ -16548,6 +16556,7 @@ class SkienceMusicPlayer {
     document.getElementById("music-nav-library")?.addEventListener("click", () => {
       this.renderLibrary();
       this.navigateTo("library");
+      this.app?.authManager?.refreshPlaylistsIfStale(3000);
     });
     document.getElementById("music-nav-downloads")?.addEventListener("click", () => {
       this.renderDownloads();
@@ -16820,6 +16829,9 @@ class SkienceMusicPlayer {
 
   showView(viewName) {
     this.currentView = viewName;
+    if (viewName !== "detail") {
+      this._openPlaylistId = "";
+    }
     const views = ["home", "search", "detail", "library", "downloads"];
     views.forEach((v) => {
       document.getElementById(`music-${v}-view`)?.classList.toggle("hidden", v !== viewName);
@@ -17445,7 +17457,16 @@ class SkienceMusicPlayer {
     {
       const plSec = document.createElement("div");
       plSec.className = "music-section-block";
-      plSec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">your playlists</h3></div><div class="music-albums-shelf" id="music-lib-playlists-shelf"></div>`;
+      plSec.innerHTML = `<div class="music-section-header"><h3 class="music-section-title">your playlists</h3>${user ? `<button type="button" class="auth-secondary-btn" id="music-lib-sync-pl-btn" style="padding:4px 10px;font-size:0.74rem;">↻ Sync</button>` : ""}</div><div class="music-albums-shelf" id="music-lib-playlists-shelf"></div>`;
+      plSec.querySelector("#music-lib-sync-pl-btn")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Syncing...";
+        await auth.loadPlaylists(true);
+        btn.disabled = false;
+        btn.textContent = "✓ Synced";
+        setTimeout(() => { if (btn.isConnected) btn.textContent = "↻ Sync"; }, 1800);
+      });
       const shelf = plSec.querySelector("#music-lib-playlists-shelf");
 
       // Automatic Liked Songs Playlist Card
@@ -17833,8 +17854,12 @@ class SkienceMusicPlayer {
     });
   }
 
-  openLikedPlaylist() {
-    this.navigateTo("detail");
+  openLikedPlaylist(opts = {}) {
+    this._openPlaylistId = "__liked__";
+    if (!opts.skipNavigate) this.navigateTo("detail");
+    if (!opts.skipRefresh) {
+      this.app?.authManager?.refreshPlaylistsIfStale(3000);
+    }
     const box = document.getElementById("music-detail-content");
     if (!box) return;
     const tracks = Array.isArray(this.library.saved) ? this.library.saved : [];
@@ -17843,7 +17868,7 @@ class SkienceMusicPlayer {
         <div class="music-detail-cover" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#4f46e5,#ec4899);color:#ffffff;font-size:3.2rem;">♥</div>
         <div>
           <h2 class="music-greeting" style="margin-bottom: 6px;">Liked Songs</h2>
-          <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${tracks.length} songs • Automatically updated when you like any song</p>
+          <p class="music-album-sub" style="font-size: 0.9rem; margin-bottom: 14px;">${tracks.length} songs • Synced with your account</p>
           <button type="button" class="music-play-all-btn" id="music-detail-play-all">▶ play all</button>
         </div>
       </div>
@@ -17857,7 +17882,7 @@ class SkienceMusicPlayer {
         listEl.appendChild(this.buildTrackRow(t, tracks, idx, {
           onRemove: (track) => {
             this.toggleSaveTrack(track);
-            this.openLikedPlaylist();
+            this.openLikedPlaylist({ skipNavigate: true, skipRefresh: true });
           }
         }));
       });
@@ -17867,11 +17892,15 @@ class SkienceMusicPlayer {
     });
   }
 
-  openPlaylist(playlistId) {
+  openPlaylist(playlistId, opts = {}) {
     const auth = this.app?.authManager;
     const pl = auth?.playlists?.find((p) => String(p.id) === String(playlistId));
     if (!pl) return;
-    this.navigateTo("detail");
+    this._openPlaylistId = String(pl.id);
+    if (!opts.skipNavigate) this.navigateTo("detail");
+    if (!opts.skipRefresh) {
+      auth?.refreshPlaylistsIfStale(3000);
+    }
     const box = document.getElementById("music-detail-content");
     if (!box) return;
     const cover = pl.cover || pl.tracks?.[0]?.cover || "";
@@ -17903,7 +17932,7 @@ class SkienceMusicPlayer {
         listEl.appendChild(this.buildTrackRow(t, tracks, idx, {
           onRemove: async (track) => {
             await auth.removeTrackFromPlaylist(pl.id, track.id);
-            this.openPlaylist(pl.id);
+            this.openPlaylist(pl.id, { skipNavigate: true, skipRefresh: true });
           }
         }));
       });
@@ -17920,6 +17949,7 @@ class SkienceMusicPlayer {
       if (btn) btn.textContent = updated ? (nowMissing > 0 ? `↻ Sync Missing (${nowMissing})` : "✓ Downloaded") : "↓ Download";
     });
     box.querySelector("#music-pl-delete-btn")?.addEventListener("click", async () => {
+      this._openPlaylistId = "";
       await auth.deletePlaylist(pl.id);
       this.viewStack = [];
       this.renderLibrary();
@@ -17927,7 +17957,7 @@ class SkienceMusicPlayer {
     });
   }
 
-  openPlaylistPicker(track) {
+  openPlaylistPicker(track, opts = {}) {
     if (!track) return;
     const auth = this.app?.authManager;
     if (!auth || !auth.isSignedIn()) {
@@ -17935,11 +17965,17 @@ class SkienceMusicPlayer {
       return;
     }
     this._pickerTrack = track;
+    if (!opts.skipRefresh) {
+      auth.refreshPlaylistsIfStale(3000);
+    }
     const modal = document.getElementById("music-playlist-modal");
     const titleEl = document.getElementById("pl-picker-track-title");
     const listEl = document.getElementById("pl-picker-list");
     if (!modal || !listEl) return;
-    if (titleEl) titleEl.textContent = track.title || "Add to Playlist";
+    if (titleEl) {
+      titleEl.textContent = track.title || "Add to Playlist";
+      titleEl.style.color = "";
+    }
     listEl.innerHTML = "";
     const playlists = Array.isArray(auth.playlists) ? auth.playlists : [];
     if (!playlists.length) {
@@ -17951,8 +17987,21 @@ class SkienceMusicPlayer {
         item.className = "pl-picker-item";
         item.innerHTML = `<span>${escapeHtml(pl.name)}</span><small>${(pl.tracks || []).length} songs</small>`;
         item.addEventListener("click", async () => {
-          await auth.addTrackToPlaylist(pl.id, track);
-          modal.classList.add("hidden");
+          item.disabled = true;
+          const small = item.querySelector("small");
+          const prevLabel = small ? small.textContent : "";
+          if (small) small.textContent = "Saving...";
+          try {
+            await auth.addTrackToPlaylist(pl.id, track);
+            modal.classList.add("hidden");
+          } catch (err) {
+            item.disabled = false;
+            if (small) small.textContent = prevLabel;
+            if (titleEl) {
+              titleEl.textContent = err?.message || "Could not save song to cloud.";
+              titleEl.style.color = "#f87171";
+            }
+          }
         });
         listEl.appendChild(item);
       });
@@ -18327,6 +18376,7 @@ class SkienceMusicPlayer {
     }
     if (this.lyricsOpen && Number.isFinite(seconds)) {
       this._activeLyricIdx = -2;
+      this._lyricsRenderedPastEnd = -2;
       this._activeGapEl = null;
       this.updateLyricsSyncFrame(Math.max(0, seconds) * 1000, { instant: true });
     }
@@ -18439,6 +18489,7 @@ class SkienceMusicPlayer {
     if (!overlay) return;
     if (!this.isDrawerOpen) this.openDrawer();
     this.lyricsOpen = true;
+    document.body.classList.add("music-lyrics-open");
     overlay.classList.remove("hidden");
     document.getElementById("music-btn-lyrics")?.classList.add("active");
     this.clearLyricsManualScroll();
@@ -18449,6 +18500,7 @@ class SkienceMusicPlayer {
 
   closeLyrics() {
     this.lyricsOpen = false;
+    document.body.classList.remove("music-lyrics-open");
     this.stopLyricsLoop();
     this.clearLyricsManualScroll();
     document.getElementById("music-lyrics-overlay")?.classList.add("hidden");
@@ -18472,6 +18524,7 @@ class SkienceMusicPlayer {
       label.textContent = `${sign}${secs.toFixed(1)}s`;
     }
     this._activeLyricIdx = -2;
+    this._lyricsRenderedPastEnd = -2;
     this._activeGapEl = null;
     this.updateLyricsSyncFrame();
   }
@@ -18481,13 +18534,61 @@ class SkienceMusicPlayer {
     return `${String(track.id || "")}|${String(track.title || "").trim().toLowerCase()}|${String(track.artist || "").trim().toLowerCase()}`;
   }
 
+  drawLyricsAmbientCanvas(cover) {
+    const canvas = document.getElementById("music-lyrics-canvas");
+    if (!canvas) return;
+    const nextKey = cover || "";
+    if (this._lyricsCanvasCover === nextKey) return;
+    this._lyricsCanvasCover = nextKey;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width || 96;
+    const h = canvas.height || 96;
+
+    const drawFallbackGradient = () => {
+      ctx.filter = "none";
+      ctx.fillStyle = "#0c0d14";
+      ctx.fillRect(0, 0, w, h);
+      const g1 = ctx.createRadialGradient(w * 0.25, h * 0.35, 2, w * 0.25, h * 0.35, w * 0.72);
+      g1.addColorStop(0, "rgba(59, 130, 246, 0.55)");
+      g1.addColorStop(1, "rgba(12, 13, 20, 0)");
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, w, h);
+      const g2 = ctx.createRadialGradient(w * 0.78, h * 0.72, 2, w * 0.78, h * 0.72, w * 0.65);
+      g2.addColorStop(0, "rgba(168, 85, 247, 0.45)");
+      g2.addColorStop(1, "rgba(12, 13, 20, 0)");
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, 0, w, h);
+    };
+
+    drawFallbackGradient();
+    if (!nextKey) return;
+
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (this._lyricsCanvasCover !== nextKey) return;
+      try {
+        ctx.clearRect(0, 0, w, h);
+        ctx.filter = "blur(10px) saturate(185%) brightness(0.76)";
+        ctx.drawImage(img, -10, -10, w + 20, h + 20);
+        ctx.filter = "none";
+      } catch (_) {
+        drawFallbackGradient();
+      }
+    };
+    img.onerror = () => {
+      if (this._lyricsCanvasCover === nextKey) drawFallbackGradient();
+    };
+    img.src = nextKey;
+  }
+
   updateLyricsHeader(track) {
     const titleEl = document.getElementById("music-lyrics-title");
     const artistEl = document.getElementById("music-lyrics-artist");
     const artEl = document.getElementById("music-lyrics-art");
     const fallbackEl = document.getElementById("music-lyrics-art-fallback");
-    const bgA = document.getElementById("music-lyrics-bg-a");
-    const bgB = document.getElementById("music-lyrics-bg-b");
 
     if (!track) {
       if (titleEl) titleEl.textContent = "Pick a song";
@@ -18497,8 +18598,7 @@ class SkienceMusicPlayer {
         artEl.style.opacity = "0";
       }
       if (fallbackEl) fallbackEl.style.opacity = "1";
-      if (bgA) { bgA.src = ""; bgA.style.opacity = "0"; }
-      if (bgB) { bgB.src = ""; bgB.style.opacity = "0"; }
+      this.drawLyricsAmbientCanvas("");
       return;
     }
 
@@ -18510,14 +18610,7 @@ class SkienceMusicPlayer {
       if (artEl.src !== cover) artEl.src = cover;
     }
     if (fallbackEl) fallbackEl.style.opacity = cover ? "0" : "1";
-    if (bgA) {
-      bgA.style.opacity = cover ? "" : "0";
-      if (bgA.src !== cover) bgA.src = cover;
-    }
-    if (bgB) {
-      bgB.style.opacity = cover ? "" : "0";
-      if (bgB.src !== cover) bgB.src = cover;
-    }
+    this.drawLyricsAmbientCanvas(cover);
   }
 
   async loadLyricsForTrack(track) {
@@ -18584,6 +18677,7 @@ class SkienceMusicPlayer {
     this._lyricsLineEls = [];
     this._lyricsGapEls = [];
     this._activeLyricIdx = -2;
+    this._lyricsRenderedPastEnd = -2;
     this._activeGapEl = null;
     scrollEl.innerHTML = "";
 
@@ -18697,22 +18791,24 @@ class SkienceMusicPlayer {
   scrollLyricElementToCenter(el, instant = false) {
     const container = document.getElementById("music-lyrics-scroll");
     if (!container || !el || this._lyricsManualScroll) return;
-    const cRect = container.getBoundingClientRect();
-    if (!cRect.height) return;
-    const eRect = el.getBoundingClientRect();
-    const delta = (eRect.top - cRect.top) - cRect.height * 0.36 + eRect.height * 0.5;
-    const targetTop = Math.max(0, container.scrollTop + delta);
+    const ch = container.clientHeight;
+    if (!ch) return;
+    const targetTop = Math.max(0, el.offsetTop - ch * 0.36 + el.offsetHeight * 0.5);
     container.scrollTo({ top: targetTop, behavior: instant ? "auto" : "smooth" });
   }
 
   startLyricsLoop() {
     if (this._lyricsRaf || !this.lyricsOpen) return;
-    const tick = () => {
+    this._lyricsLastRafTs = 0;
+    const tick = (ts) => {
       if (!this.lyricsOpen || !this.isPlaying) {
         this._lyricsRaf = null;
         return;
       }
-      this.updateLyricsSyncFrame();
+      if (!this._lyricsLastRafTs || ts - this._lyricsLastRafTs >= 32) {
+        this._lyricsLastRafTs = ts;
+        this.updateLyricsSyncFrame();
+      }
       this._lyricsRaf = requestAnimationFrame(tick);
     };
     this._lyricsRaf = requestAnimationFrame(tick);
@@ -18732,14 +18828,15 @@ class SkienceMusicPlayer {
 
     const activeGap = this._lyricsGapEls.find((g) => nowMs >= g.startMs && nowMs < g.endMs) || null;
     let nextIdx = -1;
+    const lines = this._lyricsLineEls;
     if (!activeGap) {
-      for (let i = 0; i < this._lyricsLineEls.length; i++) {
-        if (nowMs >= this._lyricsLineEls[i].timeMs) nextIdx = i;
+      for (let i = 0; i < lines.length; i++) {
+        if (nowMs >= lines[i].timeMs) nextIdx = i;
         else break;
       }
     } else {
-      for (let i = 0; i < this._lyricsLineEls.length; i++) {
-        if (this._lyricsLineEls[i].endMs <= nowMs) nextIdx = i;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].endMs <= nowMs) nextIdx = i;
         else break;
       }
     }
@@ -18747,40 +18844,64 @@ class SkienceMusicPlayer {
     const lineTargetIdx = activeGap ? -1 : nextIdx;
     const pastBoundaryIdx = activeGap ? nextIdx : (lineTargetIdx - 1);
 
-    if (lineTargetIdx !== this._activeLyricIdx || activeGap !== this._activeGapEl) {
+    if (lineTargetIdx !== this._activeLyricIdx || activeGap !== this._activeGapEl || pastBoundaryIdx !== this._lyricsRenderedPastEnd) {
+      const prevActiveIdx = this._activeLyricIdx;
+      const prevPastEnd = this._lyricsRenderedPastEnd;
+      const prevGap = this._activeGapEl;
+
       this._activeLyricIdx = lineTargetIdx;
+      this._lyricsRenderedPastEnd = pastBoundaryIdx;
       this._activeGapEl = activeGap;
 
-      this._lyricsLineEls.forEach((item, idx) => {
-        const isActive = idx === lineTargetIdx;
-        const isPast = idx <= pastBoundaryIdx;
-        item.el.classList.toggle("is-active", isActive);
-        item.el.classList.toggle("is-past", !isActive && isPast);
-        if (!isActive && item.words.length) {
-          item.words.forEach((w) => {
-            if (w._state !== 0) {
-              w.el.classList.remove("is-active", "is-past");
-              w._state = 0;
+      if (prevActiveIdx >= 0 && prevActiveIdx < lines.length && prevActiveIdx !== lineTargetIdx) {
+        const prevItem = lines[prevActiveIdx];
+        prevItem.el.classList.remove("is-active");
+        if (prevItem.words.length) {
+          for (let w = 0; w < prevItem.words.length; w++) {
+            const wordObj = prevItem.words[w];
+            if (wordObj._state !== 0) {
+              wordObj.el.classList.remove("is-active", "is-past");
+              wordObj._state = 0;
             }
-          });
+          }
         }
-      });
+      }
 
-      this._lyricsGapEls.forEach((g) => {
-        g.el.classList.toggle("is-active", g === activeGap);
-      });
+      if (prevPastEnd < -1) {
+        for (let i = 0; i < lines.length; i++) {
+          lines[i].el.classList.toggle("is-past", i <= pastBoundaryIdx && i !== lineTargetIdx);
+        }
+      } else {
+        const lo = Math.max(0, Math.min(prevPastEnd, pastBoundaryIdx));
+        const hi = Math.min(lines.length - 1, Math.max(prevPastEnd, pastBoundaryIdx) + 1);
+        for (let i = lo; i <= hi; i++) {
+          lines[i].el.classList.toggle("is-past", i <= pastBoundaryIdx && i !== lineTargetIdx);
+        }
+      }
 
-      const scrollTarget = activeGap ? activeGap.el : (lineTargetIdx >= 0 ? this._lyricsLineEls[lineTargetIdx].el : null);
+      if (lineTargetIdx >= 0 && lineTargetIdx < lines.length) {
+        lines[lineTargetIdx].el.classList.remove("is-past");
+        lines[lineTargetIdx].el.classList.add("is-active");
+      }
+
+      if (prevGap && prevGap !== activeGap) {
+        prevGap.el.classList.remove("is-active");
+      }
+      if (activeGap && prevGap !== activeGap) {
+        activeGap.el.classList.add("is-active");
+      }
+
+      const scrollTarget = activeGap ? activeGap.el : (lineTargetIdx >= 0 ? lines[lineTargetIdx].el : null);
       if (scrollTarget) this.scrollLyricElementToCenter(scrollTarget, instant);
     }
 
-    if (lineTargetIdx >= 0) {
-      const activeLine = this._lyricsLineEls[lineTargetIdx];
+    if (lineTargetIdx >= 0 && lineTargetIdx < lines.length) {
+      const activeLine = lines[lineTargetIdx];
       if (activeLine?.words?.length) {
         for (let i = 0; i < activeLine.words.length; i++) {
           const w = activeLine.words[i];
           const nextWord = activeLine.words[i + 1];
-          let targetState = 0; // 0 = upcoming, 1 = active, 2 = past
+          let targetState = 0;
           if (nowMs >= w.endMs || (nextWord && nowMs >= nextWord.startMs)) {
             targetState = 2;
           } else if (nowMs >= w.startMs) {
@@ -18833,6 +18954,53 @@ class SkienceMusicPlayer {
     }
     if (this.currentView === "downloads") this.renderDownloads();
   }
+
+  async applyCloudSavedTracks(cloudSaved, uid = "", { allowMerge = true } = {}) {
+    if (!Array.isArray(cloudSaved)) return;
+    const localSaved = Array.isArray(this.library?.saved) ? this.library.saved : [];
+    const migratedKey = uid ? `skience_saved_migrated_${uid}` : "";
+    if (allowMerge && cloudSaved.length === 0 && localSaved.length > 0 && migratedKey && !localStorage.getItem(migratedKey)) {
+      try {
+        localStorage.setItem(migratedKey, "1");
+        await this.app?.authManager?.playlistAction({ action: "mergeSaved", tracks: localSaved });
+      } catch (_) {}
+      return;
+    }
+    if (migratedKey) {
+      try { localStorage.setItem(migratedKey, "1"); } catch (_) {}
+    }
+    this.library.saved = cloudSaved;
+    this.saveLibraryState();
+    this.updateSaveBtn();
+    document.querySelectorAll("#music-player-section .music-track-row .music-like-btn").forEach((btn) => {
+      const row = btn.closest(".music-track-row");
+      const id = row?.dataset?.trackId;
+      const isSaved = id ? this.isSavedTrack({ id }) : false;
+      btn.classList.toggle("saved", isSaved);
+      btn.textContent = isSaved ? "♥" : "♡";
+    });
+  }
+
+  onPlaylistsSynced() {
+    if (this.currentView === "library") {
+      this.renderLibrary();
+    } else if (this.currentView === "downloads") {
+      this.renderDownloads();
+    } else if (this.currentView === "detail" && this._openPlaylistId) {
+      if (this._openPlaylistId === "__liked__") {
+        this.openLikedPlaylist({ skipNavigate: true, skipRefresh: true });
+      } else {
+        const exists = this.app?.authManager?.playlists?.some((p) => String(p.id) === String(this._openPlaylistId));
+        if (exists) {
+          this.openPlaylist(this._openPlaylistId, { skipNavigate: true, skipRefresh: true });
+        }
+      }
+    }
+    const picker = document.getElementById("music-playlist-modal");
+    if (picker && !picker.classList.contains("hidden") && this._pickerTrack) {
+      this.openPlaylistPicker(this._pickerTrack, { skipRefresh: true });
+    }
+  }
 }
 
 class SkienceAuthManager {
@@ -18843,6 +19011,8 @@ class SkienceAuthManager {
     this.token = "";
     this.user = null;
     this.playlists = [];
+    this._playlistsFetchedAt = 0;
+    this._playlistsPromise = null;
     this.rememberMe = this.getRememberPreference();
     this.pendingEmail = "";
     this.pendingResetToken = "";
@@ -18951,6 +19121,7 @@ class SkienceAuthManager {
         }
 
         const meRes = await fetch("/api/auth?action=me", {
+          cache: "no-store",
           headers: { Authorization: `Bearer ${this.token}` }
         });
         if (meRes.ok) {
@@ -18959,12 +19130,21 @@ class SkienceAuthManager {
           if (data?.token) {
             this.saveSession(data.token, this.user, Boolean(saved.rememberMe));
           }
-          await this.loadPlaylists();
+          await this.loadPlaylists(true);
         } else if (meRes.status === 401) {
           this.clearSession();
         }
       }
     } catch (_) {}
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") this.refreshPlaylistsIfStale(6000);
+    });
+    window.addEventListener("focus", () => {
+      this.refreshPlaylistsIfStale(8000);
+    });
+    window.addEventListener("online", () => {
+      this.refreshPlaylistsIfStale(2000);
+    });
     this.updateAccountBadges();
   }
 
@@ -18990,6 +19170,8 @@ class SkienceAuthManager {
     this.token = "";
     this.user = null;
     this.playlists = [];
+    this._playlistsFetchedAt = 0;
+    this._playlistsPromise = null;
     try {
       localStorage.removeItem(this.storageKey);
       sessionStorage.removeItem(this.storageKey);
@@ -19332,40 +19514,67 @@ class SkienceAuthManager {
     });
   }
 
-  async loadPlaylists() {
+  refreshPlaylistsIfStale(maxAgeMs = 8000) {
+    if (!this.isSignedIn() || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      return Promise.resolve(this.playlists);
+    }
+    if (this._playlistsPromise) return this._playlistsPromise;
+    if (Date.now() - (this._playlistsFetchedAt || 0) < maxAgeMs) {
+      return Promise.resolve(this.playlists);
+    }
+    return this.loadPlaylists(false);
+  }
+
+  async loadPlaylists(force = false) {
     if (!this.token) {
       this.playlists = [];
       return [];
     }
-    try {
-      const res = await fetch("/api/playlists", {
-        headers: { Authorization: `Bearer ${this.token}` }
-      });
-      if (res.status === 401) {
-        this.clearSession();
-        return [];
-      }
-      if (!res.ok) return this.playlists;
-      const data = await res.json();
-      this.playlists = Array.isArray(data.playlists) ? data.playlists : [];
-      try {
-        if (this.user?.uid) {
-          localStorage.setItem(`skience_playlists_cache_${this.user.uid}`, JSON.stringify(this.playlists));
-        }
-      } catch (_) {}
-      if (this.app?.musicPlayer?.currentView === "library") {
-        this.app.musicPlayer.renderLibrary();
-      }
-      return this.playlists;
-    } catch (_) {
-      return this.playlists;
+    if (!force && this._playlistsPromise) {
+      return this._playlistsPromise;
     }
+    const run = (async () => {
+      try {
+        const res = await fetch("/api/playlists", {
+          cache: "no-store",
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            "Cache-Control": "no-cache"
+          }
+        });
+        if (res.status === 401) {
+          this.clearSession();
+          return [];
+        }
+        if (!res.ok) return this.playlists;
+        const data = await res.json();
+        this.playlists = Array.isArray(data.playlists) ? data.playlists : [];
+        this._playlistsFetchedAt = Date.now();
+        try {
+          if (this.user?.uid) {
+            localStorage.setItem(`skience_playlists_cache_${this.user.uid}`, JSON.stringify(this.playlists));
+          }
+        } catch (_) {}
+        if (Array.isArray(data.savedTracks)) {
+          await this.app?.musicPlayer?.applyCloudSavedTracks?.(data.savedTracks, this.user?.uid);
+        }
+        this.app?.musicPlayer?.onPlaylistsSynced?.();
+        return this.playlists;
+      } catch (_) {
+        return this.playlists;
+      } finally {
+        this._playlistsPromise = null;
+      }
+    })();
+    this._playlistsPromise = run;
+    return run;
   }
 
   async playlistAction(body) {
     if (!this.token) throw new Error("Sign in required.");
     const res = await fetch("/api/playlists", {
       method: "POST",
+      cache: "no-store",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${this.token}`
@@ -19379,14 +19588,16 @@ class SkienceAuthManager {
     }
     if (!res.ok) throw new Error(data.error || "Playlist update failed.");
     this.playlists = Array.isArray(data.playlists) ? data.playlists : [];
+    this._playlistsFetchedAt = Date.now();
     try {
       if (this.user?.uid) {
         localStorage.setItem(`skience_playlists_cache_${this.user.uid}`, JSON.stringify(this.playlists));
       }
     } catch (_) {}
-    if (this.app?.musicPlayer?.currentView === "library") {
-      this.app.musicPlayer.renderLibrary();
+    if (Array.isArray(data.savedTracks)) {
+      await this.app?.musicPlayer?.applyCloudSavedTracks?.(data.savedTracks, this.user?.uid, { allowMerge: false });
     }
+    this.app?.musicPlayer?.onPlaylistsSynced?.();
     return data.playlist || this.playlists;
   }
 

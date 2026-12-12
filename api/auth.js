@@ -37,9 +37,11 @@ async function readJsonBody(req) {
 
 async function readSupaDoc(id) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/science_notes?id=eq.${encodeURIComponent(id)}&select=notes,updated_at`, {
+    cache: "no-store",
     headers: {
       apikey: SUPABASE_KEY,
       Authorization: `Bearer ${SUPABASE_KEY}`,
+      "Cache-Control": "no-cache",
     },
   });
   if (!res.ok) return null;
