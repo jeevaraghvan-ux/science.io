@@ -1344,30 +1344,108 @@ function parseLrcLibLyricsFile(yamlText) {
   }
   if (curLine) parsed.push(curLine);
 
-  const lines = parsed.filter((l) => String(l.text || "").trim().length > 0);
+  const lines = [];
+  for (let i = 0; i < parsed.length; i++) {
+    const entry = parsed[i];
+    const cleanTxt = String(entry.text || "").trim();
+    if (!cleanTxt) {
+      if (lines.length && entry.timeMs > lines[lines.length - 1].timeMs) {
+        const prev = lines[lines.length - 1];
+        prev.endMs = prev.endMs > prev.timeMs ? Math.min(prev.endMs, entry.timeMs) : entry.timeMs;
+        prev._explicitEnd = true;
+      }
+      continue;
+    }
+    entry._explicitEnd = Boolean(entry.endMs && entry.endMs > entry.timeMs);
+    lines.push(entry);
+  }
+
+  const estimateVocalEnd = (line, nextTime) => {
+    const span = nextTime - line.timeMs;
+    if (span <= 6200) return Math.max(line.timeMs + 350, nextTime);
+    const estDur = Math.max(2200, Math.min(5000, line.text.length * 65 + 850));
+    return Math.min(nextTime - 1800, line.timeMs + estDur);
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const nextLine = lines[i + 1];
-    if (!line.endMs || line.endMs <= line.timeMs) {
-      line.endMs = nextLine ? Math.max(line.timeMs + 400, nextLine.timeMs) : line.timeMs + 4500;
-    }
+    const fallbackEnd = nextLine ? estimateVocalEnd(line, nextLine.timeMs) : line.timeMs + 4500;
+
     if (Array.isArray(line.words) && line.words.length) {
       for (let w = 0; w < line.words.length; w++) {
         const word = line.words[w];
         const nextWord = line.words[w + 1];
         if (!word.endMs || word.endMs <= word.startMs) {
-          word.endMs = nextWord ? Math.max(word.startMs + 80, nextWord.startMs) : Math.max(word.startMs + 180, line.endMs);
+          word.endMs = nextWord
+            ? Math.max(word.startMs + 80, nextWord.startMs)
+            : Math.min(line.endMs || fallbackEnd, word.startMs + Math.max(280, (word.text || "").length * 85));
         }
+      }
+      const lastWordEnd = line.words[line.words.length - 1].endMs;
+      if (!line._explicitEnd) {
+        line.endMs = Math.max(line.timeMs + 350, lastWordEnd);
+      } else if (nextLine && line.endMs >= nextLine.timeMs - 300 && lastWordEnd + 1600 < nextLine.timeMs) {
+        // LRCLIB YAML occasionally pads line end_ms up to next line despite early last word finish
+        line.endMs = Math.max(line.timeMs + 350, lastWordEnd + 250);
       }
     } else {
       delete line.words;
+      if (!line._explicitEnd) {
+        line.endMs = fallbackEnd;
+      } else if (nextLine && line.endMs >= nextLine.timeMs && nextLine.timeMs - line.timeMs > 6500) {
+        line.endMs = fallbackEnd;
+      }
     }
+    delete line._explicitEnd;
   }
   return lines;
 }
 
+function parseInlineEnhancedWords(rawBody) {
+  const inlineRe = /<(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
+  const words = [];
+  let m;
+  while ((m = inlineRe.exec(rawBody)) !== null) {
+    const mins = Number(m[1]) || 0;
+    const secs = Number(m[2]) || 0;
+    const fracRaw = String(m[3] || "0");
+    const ms = fracRaw.length === 3 ? Number(fracRaw) : fracRaw.length === 2 ? Number(fracRaw) * 10 : Number(fracRaw) * 100;
+    const startMs = mins * 60000 + secs * 1000 + (ms || 0);
+    const seg = String(m[4] || "");
+    if (!seg.trim()) continue;
+    // Split multi-word segment proportionally if multiple space-separated tokens follow one tag
+    const parts = seg.trim().split(/\s+/).filter(Boolean);
+    words.push({ parts, startMs });
+  }
+  if (words.length < 2) return null;
+
+  const flatWords = [];
+  for (let i = 0; i < words.length; i++) {
+    const cur = words[i];
+    const nextStart = i + 1 < words.length ? words[i + 1].startMs : cur.startMs + Math.max(320, cur.parts.join(" ").length * 75);
+    const segDur = Math.max(120, nextStart - cur.startMs);
+    const totalChars = cur.parts.reduce((s, p) => s + p.length, 0) || 1;
+    let cursor = cur.startMs;
+    cur.parts.forEach((tok, idx) => {
+      const wDur = Math.max(60, Math.round((tok.length / totalChars) * segDur));
+      const end = idx === cur.parts.length - 1 ? Math.max(cursor + 60, nextStart) : cursor + wDur;
+      flatWords.push({
+        text: tok,
+        startMs: cursor,
+        endMs: end,
+      });
+      cursor = end;
+    });
+  }
+  return {
+    text: flatWords.map((w) => w.text).join(" ").trim(),
+    words: flatWords,
+  };
+}
+
 function parseSyncedLrcText(lrcText) {
-  const out = [];
+  const rawEvents = [];
   const rawLines = String(lrcText || "").split(/\r?\n/);
   const tagRe = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
   for (const raw of rawLines) {
@@ -1382,16 +1460,54 @@ function parseSyncedLrcText(lrcText) {
       timestamps.push(mins * 60000 + secs * 1000 + (ms || 0));
     }
     if (!timestamps.length) continue;
-    const text = raw.replace(/\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g, "").trim();
-    if (!text) continue;
+    const body = raw.replace(/\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g, "");
+    const enhanced = parseInlineEnhancedWords(body);
+    const cleanText = enhanced ? enhanced.text : body.replace(/<\d{1,3}:\d{2}(?:\.\d{1,3})?>/g, "").trim();
     for (const timeMs of timestamps) {
-      out.push({ timeMs, endMs: 0, text });
+      rawEvents.push({
+        timeMs,
+        text: cleanText,
+        words: enhanced && timestamps.length === 1 ? enhanced.words : null,
+      });
     }
   }
-  out.sort((a, b) => a.timeMs - b.timeMs);
+  rawEvents.sort((a, b) => a.timeMs - b.timeMs);
+
+  const out = [];
+  for (const ev of rawEvents) {
+    if (!ev.text) {
+      if (out.length && ev.timeMs > out[out.length - 1].timeMs) {
+        const prev = out[out.length - 1];
+        prev.endMs = prev.endMs > prev.timeMs ? Math.min(prev.endMs, ev.timeMs) : ev.timeMs;
+        prev._explicitEnd = true;
+      }
+      continue;
+    }
+    out.push({
+      timeMs: ev.timeMs,
+      endMs: 0,
+      text: ev.text,
+      ...(ev.words ? { words: ev.words } : {}),
+    });
+  }
+
   for (let i = 0; i < out.length; i++) {
+    const cur = out[i];
     const next = out[i + 1];
-    out[i].endMs = next ? Math.max(out[i].timeMs + 400, next.timeMs) : out[i].timeMs + 4500;
+    if (!cur._explicitEnd) {
+      if (next) {
+        const span = next.timeMs - cur.timeMs;
+        if (span > 6200) {
+          const estDur = Math.max(2200, Math.min(5000, cur.text.length * 65 + 850));
+          cur.endMs = Math.min(next.timeMs - 1800, cur.timeMs + estDur);
+        } else {
+          cur.endMs = Math.max(cur.timeMs + 350, next.timeMs);
+        }
+      } else {
+        cur.endMs = cur.timeMs + 4500;
+      }
+    }
+    delete cur._explicitEnd;
   }
   return out;
 }
@@ -1401,7 +1517,7 @@ function buildLyricsResultFromLrcLib(item, sourceName = "lrclib") {
   const wordLines = item.lyricsfile ? parseLrcLibLyricsFile(item.lyricsfile) : [];
   const lrcLines = !wordLines.length && item.syncedLyrics ? parseSyncedLrcText(item.syncedLyrics) : [];
   const lines = wordLines.length ? wordLines : lrcLines;
-  const hasWordSync = wordLines.some((l) => Array.isArray(l.words) && l.words.length > 0);
+  const hasWordSync = lines.some((l) => Array.isArray(l.words) && l.words.length > 0);
   const plain = String(item.plainLyrics || "").trim() || lines.map((l) => l.text).join("\n");
   const instrumental = Boolean(item.instrumental) && !lines.length && !plain;
   if (!lines.length && !plain && !instrumental) return null;
@@ -1509,9 +1625,9 @@ async function fetchYtmLyricsFallback(videoId) {
 
 async function handleLyrics(title, artist, album = "", duration = 0, videoId = "") {
   const cleanTitle = stripMovieFromTag(String(title || "").trim()) || String(title || "").trim();
-  const baseTitle = cleanTitle.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim() || cleanTitle;
-  const cleanArtist = String(artist || "").trim();
-  const primaryArtist = cleanArtist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]?.trim() || cleanArtist;
+  const baseTitle = cleanTitle.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, " ").replace(/\s+/g, " ").trim() || cleanTitle;
+  const cleanArtist = String(artist || "").replace(/\s*-\s*Topic$/i, "").trim();
+  const primaryArtist = cleanArtist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|•)\s*/i)[0]?.trim() || cleanArtist;
   const targetDur = Math.round(Number(duration) || 0);
   if (!baseTitle && !videoId) {
     return { found: false, source: "", instrumental: false, hasWordSync: false, lines: [], plain: "" };

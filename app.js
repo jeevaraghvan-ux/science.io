@@ -16056,7 +16056,8 @@ class SkienceMusicPlayer {
     this._lyricsRaf = null;
     this._activeLyricIdx = -2;
     this._lyricsRenderedPastEnd = -2;
-    this._lyricsLastRafTs = 0;
+    this._lyricsPreScrolledIdx = -2;
+    this._ytClockAnchor = null;
     this._lyricsCanvasCover = null;
     this._activeGapEl = null;
     this._lyricsLineEls = [];
@@ -16693,10 +16694,10 @@ class SkienceMusicPlayer {
       this.closeLyrics();
     });
     document.getElementById("music-lyrics-off-minus")?.addEventListener("click", () => {
-      this.setLyricsOffset(this._lyricsOffsetMs - 200);
+      this.setLyricsOffset(this._lyricsOffsetMs - 100);
     });
     document.getElementById("music-lyrics-off-plus")?.addEventListener("click", () => {
-      this.setLyricsOffset(this._lyricsOffsetMs + 200);
+      this.setLyricsOffset(this._lyricsOffsetMs + 100);
     });
     const lyricsScrollEl = document.getElementById("music-lyrics-scroll");
     const lyricsResyncBtn = document.getElementById("music-lyrics-resync");
@@ -18360,6 +18361,27 @@ class SkienceMusicPlayer {
     return 0;
   }
 
+  getSmoothLyricsTimeMs() {
+    if (this.mode === "audio") {
+      const ms = (Number(this.audio.currentTime) || 0) * 1000;
+      return this.isPlaying && ms > 0 ? ms + 65 : ms;
+    }
+    if (this.mode === "youtube" && this.ytPlayer?.getCurrentTime) {
+      const rawSec = Number(this.ytPlayer.getCurrentTime()) || 0;
+      const trKey = String(this.currentTrack?.id || "");
+      const nowPerf = performance.now();
+      if (!this._ytClockAnchor || this._ytClockAnchor.trKey !== trKey || Math.abs(rawSec - this._ytClockAnchor.rawSec) > 0.005 || !this.isPlaying) {
+        this._ytClockAnchor = { trKey, rawSec, wallMs: nowPerf };
+      }
+      if (this.isPlaying && rawSec > 0) {
+        const elapsedSinceTick = Math.min(350, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
+        return rawSec * 1000 + elapsedSinceTick + 80;
+      }
+      return rawSec * 1000;
+    }
+    return 0;
+  }
+
   getCurrentDuration() {
     if (this.mode === "audio") return Number(this.audio.duration) || Number(this.currentTrack?.duration) || 0;
     if (this.mode === "youtube" && this.ytPlayer?.getDuration) {
@@ -18373,10 +18395,16 @@ class SkienceMusicPlayer {
       this.audio.currentTime = Math.max(0, seconds);
     } else if (this.mode === "youtube" && this.ytPlayer?.seekTo) {
       this.ytPlayer.seekTo(Math.max(0, seconds), true);
+      this._ytClockAnchor = {
+        trKey: String(this.currentTrack?.id || ""),
+        rawSec: Math.max(0, seconds),
+        wallMs: performance.now()
+      };
     }
     if (this.lyricsOpen && Number.isFinite(seconds)) {
       this._activeLyricIdx = -2;
       this._lyricsRenderedPastEnd = -2;
+      this._lyricsPreScrolledIdx = -2;
       this._activeGapEl = null;
       this.updateLyricsSyncFrame(Math.max(0, seconds) * 1000, { instant: true });
     }
@@ -18514,7 +18542,7 @@ class SkienceMusicPlayer {
     document.getElementById("music-lyrics-resync")?.classList.add("hidden");
   }
 
-  setLyricsOffset(offsetMs) {
+  setLyricsOffset(offsetMs, persist = true) {
     const clamped = Math.max(-5000, Math.min(5000, Math.round(Number(offsetMs) || 0)));
     this._lyricsOffsetMs = clamped;
     const label = document.getElementById("music-lyrics-off-val");
@@ -18523,10 +18551,31 @@ class SkienceMusicPlayer {
       const sign = clamped > 0 ? "+" : "";
       label.textContent = `${sign}${secs.toFixed(1)}s`;
     }
+    if (persist && this._lyricsTrackKey) {
+      try {
+        const saved = JSON.parse(localStorage.getItem("skience_lyric_offsets_v1") || "{}");
+        if (clamped === 0) delete saved[this._lyricsTrackKey];
+        else saved[this._lyricsTrackKey] = clamped;
+        const keys = Object.keys(saved);
+        if (keys.length > 100) keys.slice(0, keys.length - 100).forEach((k) => delete saved[k]);
+        localStorage.setItem("skience_lyric_offsets_v1", JSON.stringify(saved));
+      } catch (_) {}
+    }
     this._activeLyricIdx = -2;
     this._lyricsRenderedPastEnd = -2;
+    this._lyricsPreScrolledIdx = -2;
     this._activeGapEl = null;
     this.updateLyricsSyncFrame();
+  }
+
+  getSavedLyricsOffset(key) {
+    if (!key) return 0;
+    try {
+      const saved = JSON.parse(localStorage.getItem("skience_lyric_offsets_v1") || "{}");
+      return Number(saved[key]) || 0;
+    } catch (_) {
+      return 0;
+    }
   }
 
   getLyricsTrackKey(track) {
@@ -18622,8 +18671,10 @@ class SkienceMusicPlayer {
     this._lyricsLineEls = [];
     this._lyricsGapEls = [];
     this._activeLyricIdx = -2;
+    this._lyricsRenderedPastEnd = -2;
+    this._lyricsPreScrolledIdx = -2;
     this._activeGapEl = null;
-    this.setLyricsOffset(0);
+    this.setLyricsOffset(this.getSavedLyricsOffset(key), false);
 
     if (!track) {
       if (badgeEl) badgeEl.classList.add("hidden");
@@ -18664,7 +18715,33 @@ class SkienceMusicPlayer {
     const gapEl = document.createElement("div");
     gapEl.className = "music-lyric-gap";
     gapEl.innerHTML = "<span></span><span></span><span></span>";
-    return { el: gapEl, startMs, endMs };
+    return { el: gapEl, startMs, endMs, _qPct: -1 };
+  }
+
+  synthesizeLineWords(line, effectiveEndMs) {
+    const startMs = Number(line.timeMs) || 0;
+    const endMs = Math.max(startMs + 280, Number(effectiveEndMs) || startMs + 2600);
+    const tokens = String(line.text || "").trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return [];
+    const spanMs = Math.max(240, endMs - startMs);
+    const weights = tokens.map((tok) => {
+      const letters = tok.replace(/[^a-z0-9\u00C0-\u024F\u0900-\u0D7F]/gi, "").length || tok.length;
+      const pauseBoost = /[,.;:!?)]$/.test(tok) ? 1.6 : 0;
+      return Math.max(1.2, letters * 0.85 + pauseBoost);
+    });
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+    let cursor = startMs;
+    return tokens.map((tok, i) => {
+      const wDur = (weights[i] / totalWeight) * spanMs;
+      const wStart = Math.round(cursor);
+      const wEnd = i === tokens.length - 1 ? endMs : Math.round(cursor + wDur);
+      cursor += wDur;
+      return {
+        text: tok,
+        startMs: wStart,
+        endMs: Math.max(wStart + 50, wEnd)
+      };
+    });
   }
 
   renderLyricsView(data, expectedKey) {
@@ -18678,6 +18755,7 @@ class SkienceMusicPlayer {
     this._lyricsGapEls = [];
     this._activeLyricIdx = -2;
     this._lyricsRenderedPastEnd = -2;
+    this._lyricsPreScrolledIdx = -2;
     this._activeGapEl = null;
     scrollEl.innerHTML = "";
 
@@ -18701,32 +18779,66 @@ class SkienceMusicPlayer {
 
     if (lines.length) {
       const frag = document.createDocumentFragment();
-      if (lines[0].timeMs > 2800) {
+      if (lines[0].timeMs >= 1800) {
         const introGap = this.createLyricsGapEl(0, lines[0].timeMs);
         this._lyricsGapEls.push(introGap);
         frag.appendChild(introGap.el);
       }
 
       lines.forEach((line, idx) => {
+        const startMs = Number(line.timeMs) || 0;
+        const nextLine = idx + 1 < lines.length ? lines[idx + 1] : null;
+        const nextStart = nextLine ? (Number(nextLine.timeMs) || 0) : startMs + 4500;
+        let effEndMs = Number(line.endMs) || 0;
+
+        if (Array.isArray(line.words) && line.words.length > 0) {
+          const lastWordEnd = Number(line.words[line.words.length - 1].endMs) || 0;
+          if (!effEndMs || effEndMs <= startMs) effEndMs = Math.max(startMs + 350, lastWordEnd);
+          else if (nextLine && effEndMs >= nextStart - 250 && lastWordEnd + 1500 < nextStart) {
+            effEndMs = Math.max(startMs + 350, lastWordEnd + 200);
+          }
+        } else if (!effEndMs || effEndMs <= startMs || (nextLine && effEndMs >= nextStart - 150 && nextStart - startMs > 6200)) {
+          const span = nextStart - startMs;
+          if (nextLine && span > 6200) {
+            const estDur = Math.max(2200, Math.min(5000, String(line.text || "").length * 65 + 850));
+            effEndMs = Math.min(nextStart - 1800, startMs + estDur);
+          } else {
+            effEndMs = Math.max(startMs + 350, nextStart);
+          }
+        }
+
         const lineEl = document.createElement("div");
         lineEl.className = "music-lyric-line";
         lineEl.dataset.lyricIdx = String(idx);
 
+        const sourceWords = Array.isArray(line.words) && line.words.length > 0
+          ? line.words
+          : this.synthesizeLineWords(line, effEndMs);
+
         const wordObjs = [];
-        if (Array.isArray(line.words) && line.words.length > 0) {
-          line.words.forEach((w, wIdx) => {
+        if (sourceWords.length > 0) {
+          const explicitSpaces = sourceWords.some((w) => /\s$/.test(String(w.text || "")));
+          sourceWords.forEach((w, wIdx) => {
+            const rawTok = String(w.text || "");
+            const hadTrailingSpace = /\s$/.test(rawTok);
+            const coreTok = rawTok.replace(/\s+$/, "");
+            if (!coreTok) return;
             const wSpan = document.createElement("span");
             wSpan.className = "music-lyric-word";
-            wSpan.textContent = w.text || "";
+            wSpan.textContent = coreTok;
             lineEl.appendChild(wSpan);
-            if (wIdx < line.words.length - 1 && !/\s$/.test(w.text || "")) {
+            const nextRaw = wIdx + 1 < sourceWords.length ? String(sourceWords[wIdx + 1].text || "") : "";
+            const nextIsAttachPunct = /^[,.;:!?\)\]]/.test(nextRaw.trim());
+            const needSpace = wIdx < sourceWords.length - 1 && (explicitSpaces ? hadTrailingSpace : !nextIsAttachPunct);
+            if (needSpace) {
               lineEl.appendChild(document.createTextNode(" "));
             }
             wordObjs.push({
               el: wSpan,
-              startMs: Number(w.startMs) || 0,
-              endMs: Number(w.endMs) || (Number(w.startMs) || 0) + 250,
-              _state: -1
+              startMs: Number(w.startMs) || startMs,
+              endMs: Math.max((Number(w.startMs) || startMs) + 50, Number(w.endMs) || effEndMs),
+              _state: -1,
+              _lastWp: -1
             });
           });
         } else {
@@ -18735,7 +18847,7 @@ class SkienceMusicPlayer {
 
         lineEl.addEventListener("click", () => {
           this.clearLyricsManualScroll();
-          const targetSec = Math.max(0, (Number(line.timeMs) || 0) / 1000);
+          const targetSec = Math.max(0, startMs / 1000);
           this.seekTo(targetSec);
           if (!this.isPlaying) {
             if (this.mode === "audio") this.audio.play().catch(() => {});
@@ -18746,24 +18858,20 @@ class SkienceMusicPlayer {
         frag.appendChild(lineEl);
         this._lyricsLineEls.push({
           el: lineEl,
-          timeMs: Number(line.timeMs) || 0,
-          endMs: Number(line.endMs) || (Number(line.timeMs) || 0) + 4500,
+          timeMs: startMs,
+          endMs: Math.max(startMs + 350, effEndMs),
           words: wordObjs
         });
 
-        if (idx + 1 < lines.length) {
-          const lineEnd = Number(line.endMs) || Number(line.timeMs) || 0;
-          const nextStart = Number(lines[idx + 1].timeMs) || 0;
-          if (nextStart - lineEnd > 4500) {
-            const interGap = this.createLyricsGapEl(lineEnd, nextStart);
-            this._lyricsGapEls.push(interGap);
-            frag.appendChild(interGap.el);
-          }
+        if (nextLine && nextStart - effEndMs >= 2000) {
+          const interGap = this.createLyricsGapEl(effEndMs, nextStart);
+          this._lyricsGapEls.push(interGap);
+          frag.appendChild(interGap.el);
         }
       });
 
       scrollEl.appendChild(frag);
-      this.updateLyricsSyncFrame(this.getCurrentTime() * 1000, { instant: true });
+      this.updateLyricsSyncFrame(this.getSmoothLyricsTimeMs(), { instant: true });
       if (this.isPlaying) this.startLyricsLoop();
       return;
     }
@@ -18799,16 +18907,12 @@ class SkienceMusicPlayer {
 
   startLyricsLoop() {
     if (this._lyricsRaf || !this.lyricsOpen) return;
-    this._lyricsLastRafTs = 0;
-    const tick = (ts) => {
+    const tick = () => {
       if (!this.lyricsOpen || !this.isPlaying) {
         this._lyricsRaf = null;
         return;
       }
-      if (!this._lyricsLastRafTs || ts - this._lyricsLastRafTs >= 32) {
-        this._lyricsLastRafTs = ts;
-        this.updateLyricsSyncFrame();
-      }
+      this.updateLyricsSyncFrame();
       this._lyricsRaf = requestAnimationFrame(tick);
     };
     this._lyricsRaf = requestAnimationFrame(tick);
@@ -18823,7 +18927,7 @@ class SkienceMusicPlayer {
 
   updateLyricsSyncFrame(overrideMs = null, { instant = false } = {}) {
     if (!this.lyricsOpen || !this._lyricsLineEls.length) return;
-    const rawMs = Number.isFinite(overrideMs) ? overrideMs : this.getCurrentTime() * 1000;
+    const rawMs = Number.isFinite(overrideMs) ? overrideMs : this.getSmoothLyricsTimeMs();
     const nowMs = rawMs + this._lyricsOffsetMs;
 
     const activeGap = this._lyricsGapEls.find((g) => nowMs >= g.startMs && nowMs < g.endMs) || null;
@@ -18844,6 +18948,15 @@ class SkienceMusicPlayer {
     const lineTargetIdx = activeGap ? -1 : nextIdx;
     const pastBoundaryIdx = activeGap ? nextIdx : (lineTargetIdx - 1);
 
+    // Pre-cue scroll slightly ahead (~140ms) right before the next lyric starts
+    if (!activeGap && lineTargetIdx + 1 < lines.length) {
+      const nextLineObj = lines[lineTargetIdx + 1];
+      if (nextLineObj.timeMs - nowMs <= 140 && nextLineObj.timeMs - nowMs > 0 && this._lyricsPreScrolledIdx !== lineTargetIdx + 1) {
+        this._lyricsPreScrolledIdx = lineTargetIdx + 1;
+        this.scrollLyricElementToCenter(nextLineObj.el, false);
+      }
+    }
+
     if (lineTargetIdx !== this._activeLyricIdx || activeGap !== this._activeGapEl || pastBoundaryIdx !== this._lyricsRenderedPastEnd) {
       const prevActiveIdx = this._activeLyricIdx;
       const prevPastEnd = this._lyricsRenderedPastEnd;
@@ -18859,9 +18972,11 @@ class SkienceMusicPlayer {
         if (prevItem.words.length) {
           for (let w = 0; w < prevItem.words.length; w++) {
             const wordObj = prevItem.words[w];
-            if (wordObj._state !== 0) {
+            if (wordObj._state !== 0 || wordObj._lastWp !== -1) {
               wordObj.el.classList.remove("is-active", "is-past");
+              wordObj.el.style.removeProperty("--wp");
               wordObj._state = 0;
+              wordObj._lastWp = -1;
             }
           }
         }
@@ -18886,13 +19001,36 @@ class SkienceMusicPlayer {
 
       if (prevGap && prevGap !== activeGap) {
         prevGap.el.classList.remove("is-active");
+        prevGap._qPct = -1;
       }
       if (activeGap && prevGap !== activeGap) {
         activeGap.el.classList.add("is-active");
       }
 
       const scrollTarget = activeGap ? activeGap.el : (lineTargetIdx >= 0 ? lines[lineTargetIdx].el : null);
-      if (scrollTarget) this.scrollLyricElementToCenter(scrollTarget, instant);
+      if (scrollTarget && this._lyricsPreScrolledIdx !== lineTargetIdx) {
+        this.scrollLyricElementToCenter(scrollTarget, instant);
+      }
+    }
+
+    if (activeGap) {
+      const gapDur = Math.max(1, activeGap.endMs - activeGap.startMs);
+      const p = Math.max(0, Math.min(1, (nowMs - activeGap.startMs) / gapDur));
+      const qPct = Math.round(p * 120);
+      if (activeGap._qPct !== qPct) {
+        activeGap._qPct = qPct;
+        const swell = p > 0.86 ? Math.sin(((p - 0.86) / 0.14) * Math.PI) * 0.24 : 0;
+        const d1 = Math.min(1, 0.28 + Math.min(1, p / 0.34) * 0.72);
+        const d2 = Math.min(1, 0.28 + Math.min(1, Math.max(0, p - 0.28) / 0.34) * 0.72);
+        const d3 = Math.min(1, 0.28 + Math.min(1, Math.max(0, p - 0.56) / 0.34) * 0.72);
+        const s = activeGap.el.style;
+        s.setProperty("--d1", d1.toFixed(2));
+        s.setProperty("--d2", d2.toFixed(2));
+        s.setProperty("--d3", d3.toFixed(2));
+        s.setProperty("--ds1", (0.84 + d1 * 0.26 + swell).toFixed(2));
+        s.setProperty("--ds2", (0.84 + d2 * 0.26 + swell).toFixed(2));
+        s.setProperty("--ds3", (0.84 + d3 * 0.26 + swell).toFixed(2));
+      }
     }
 
     if (lineTargetIdx >= 0 && lineTargetIdx < lines.length) {
@@ -18900,17 +19038,30 @@ class SkienceMusicPlayer {
       if (activeLine?.words?.length) {
         for (let i = 0; i < activeLine.words.length; i++) {
           const w = activeLine.words[i];
-          const nextWord = activeLine.words[i + 1];
-          let targetState = 0;
-          if (nowMs >= w.endMs || (nextWord && nowMs >= nextWord.startMs)) {
-            targetState = 2;
+          if (nowMs >= w.endMs) {
+            if (w._state !== 2) {
+              w._state = 2;
+              w._lastWp = 100;
+              w.el.classList.remove("is-active");
+              w.el.classList.add("is-past");
+              w.el.style.setProperty("--wp", "100%");
+            }
           } else if (nowMs >= w.startMs) {
-            targetState = 1;
-          }
-          if (w._state !== targetState) {
-            w._state = targetState;
-            w.el.classList.toggle("is-active", targetState === 1);
-            w.el.classList.toggle("is-past", targetState === 2);
+            const pct = Math.max(0, Math.min(100, ((nowMs - w.startMs) / Math.max(40, w.endMs - w.startMs)) * 100));
+            if (w._state !== 1) {
+              w._state = 1;
+              w.el.classList.remove("is-past");
+              w.el.classList.add("is-active");
+            }
+            if (Math.abs(pct - w._lastWp) >= 0.8) {
+              w._lastWp = pct;
+              w.el.style.setProperty("--wp", `${pct.toFixed(1)}%`);
+            }
+          } else if (w._state !== 0) {
+            w._state = 0;
+            w._lastWp = 0;
+            w.el.classList.remove("is-active", "is-past");
+            w.el.style.setProperty("--wp", "0%");
           }
         }
       }
