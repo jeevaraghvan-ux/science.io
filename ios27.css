@@ -5393,6 +5393,34 @@ body.music-lyrics-open #music-player-section.drawer-open {
   padding: 2px 4px;
 }
 
+.music-lyrics-mini-btn,
+.music-lyrics-alt-select {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 210px;
+}
+
+.music-lyrics-mini-btn:hover,
+.music-lyrics-alt-select:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.music-lyrics-mini-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.music-lyrics-alt-select option {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
 .music-lyrics-stage-col {
   position: relative;
   z-index: 2;

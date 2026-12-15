@@ -325,6 +325,9 @@ async function handleArtist(rawIdParam) {
 
 function stripSongDecorations(s) {
   return String(s || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFC")
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
     .replace(/[“”]/g, '"')
@@ -333,7 +336,7 @@ function stripSongDecorations(s) {
     .replace(/\[(?:official[^]]*|lyric[^]]*|audio|video|explicit|clean|hd|4k|visualizer)[^\]]*\]/gi, " ")
     .replace(/\b(?:feat\.?|ft\.?|official\s+audio|official\s+music\s+video|official\s+visualizer|lyric\s+video|lyrics|audio)\b/gi, " ")
     .replace(/&/g, " and ")
-    .replace(/[^a-z0-9'\s-]/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}'\s-]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -420,8 +423,160 @@ function collectYtWebCandidates(node, out = []) {
   return out;
 }
 
+function decodeHtmlEntities(s) {
+  return String(s || "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+const REGIONAL_LANGS = ["tamil", "hindi", "telugu", "malayalam", "kannada", "punjabi", "bengali", "marathi"];
+const LANG_TO_SCRIPT = {
+  tamil: "tamil",
+  hindi: "devanagari",
+  marathi: "devanagari",
+  telugu: "telugu",
+  malayalam: "malayalam",
+  kannada: "kannada",
+  korean: "hangul",
+  japanese: "japanese",
+};
+const SCRIPT_PATTERNS = {
+  tamil: /[\u0B80-\u0BFF]/g,
+  devanagari: /[\u0900-\u097F]/g,
+  telugu: /[\u0C00-\u0C7F]/g,
+  malayalam: /[\u0D00-\u0D7F]/g,
+  kannada: /[\u0C80-\u0CFF]/g,
+  hangul: /[\uAC00-\uD7AF\u1100-\u11FF]/g,
+  japanese: /[\u3040-\u30FF]/g,
+  cjk: /[\u4E00-\u9FFF]/g,
+  latin: /[A-Za-z]/g,
+};
+const SCRIPT_TO_LANG = {
+  tamil: "tamil",
+  devanagari: "hindi",
+  telugu: "telugu",
+  malayalam: "malayalam",
+  kannada: "kannada",
+  hangul: "korean",
+  japanese: "japanese",
+};
+
+function countScripts(text) {
+  const raw = String(text || "");
+  const counts = {};
+  for (const [name, rx] of Object.entries(SCRIPT_PATTERNS)) {
+    const m = raw.match(rx);
+    counts[name] = m ? m.length : 0;
+  }
+  return counts;
+}
+
+function classifyLyricsScript(text) {
+  const counts = countScripts(text);
+  let dominantScript = "latin";
+  let maxNonLatin = 0;
+  for (const [script] of Object.entries(SCRIPT_TO_LANG)) {
+    const n = counts[script] || 0;
+    if (n > maxNonLatin) {
+      maxNonLatin = n;
+      dominantScript = script;
+    }
+  }
+  if (maxNonLatin < 12) dominantScript = counts.cjk >= 12 ? "cjk" : "latin";
+  return {
+    counts,
+    dominantScript,
+    dominantLang: SCRIPT_TO_LANG[dominantScript] || "",
+  };
+}
+
+function detectLanguagesInText(text, taggedOnly = true) {
+  const raw = decodeHtmlEntities(String(text || ""));
+  const found = new Set();
+  const tagRx = taggedOnly
+    ? /(?:[\(\[]\s*(tamil|hindi|telugu|malayalam|kannada|punjabi|bengali|marathi|korean|japanese|spanish|english)(?:\s+(?:version|ost|dubbed|song|mix))?\s*[\)\]]|[-–—:]\s*(tamil|hindi|telugu|malayalam|kannada|punjabi|bengali|marathi)\b|\b(tamil|hindi|telugu|malayalam|kannada|punjabi|bengali|marathi)\s+(?:version|dubbed|ost)\b)/gi
+    : /\b(tamil|hindi|telugu|malayalam|kannada|punjabi|bengali|marathi|korean|japanese|spanish|english)\b/gi;
+  let m;
+  while ((m = tagRx.exec(raw)) !== null) {
+    const lang = (m[1] || m[2] || m[3] || "").toLowerCase();
+    if (lang) found.add(lang);
+  }
+  const counts = countScripts(raw);
+  for (const [script, lang] of Object.entries(SCRIPT_TO_LANG)) {
+    if ((counts[script] || 0) >= 3) found.add(lang);
+  }
+  return [...found];
+}
+
+function stripAlbumNoise(album) {
+  return decodeHtmlEntities(String(album || ""))
+    .replace(/\(\s*(?:original\s+motion\s+picture\s+soundtrack|ost|soundtrack|deluxe[^)]*|expanded[^)]*|motion\s+picture[^)]*)\s*\)/gi, " ")
+    .replace(/[\(\[]\s*(?:tamil|hindi|telugu|malayalam|kannada|punjabi|bengali|marathi)(?:\s+(?:version|ost|dubbed))?\s*[\)\]]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractAlbumHintFromTitle(title) {
+  const decoded = decodeHtmlEntities(String(title || ""));
+  const m = decoded.match(/\(\s*from\s+["']?([^)"']+?)["']?\s*(?:-\s*(?:tamil|hindi|telugu|malayalam|kannada)\b[^)]*)?\)/i);
+  return m ? m[1].trim() : "";
+}
+
+function splitAllArtists(artistStr) {
+  return String(artistStr || "")
+    .replace(/\s*-\s*Topic$/i, "")
+    .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\bwith\b|•|;|\band\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function stripMovieFromTag(s) {
+  return decodeHtmlEntities(s)
+    .replace(/\s*\((?:from|ost|original\s+motion\s+picture[^)]*|bonus\s+track)\b[^)]*\)/gi, " ")
+    .replace(/\s*[\(\[]\s*(?:tamil|hindi|telugu|malayalam|kannada|punjabi|bengali|marathi)\s*(?:version|ost|dubbed)?\s*[\)\]]/gi, " ")
+    .replace(/\s*[-–—]\s*(?:tamil|hindi|telugu|malayalam|kannada|punjabi|bengali|marathi)(?:\s+version)?\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractMusicContext(title, artist, album = "", explicitLanguage = "") {
+  const rawTitle = decodeHtmlEntities(String(title || "").trim());
+  const rawAlbum = decodeHtmlEntities(String(album || "").trim());
+  const explicitNorm = String(explicitLanguage || "").trim().toLowerCase();
+  const titleLangs = detectLanguagesInText(rawTitle, true);
+  const albumLangs = detectLanguagesInText(rawAlbum, true);
+  const artistLangs = detectLanguagesInText(artist, true);
+  const mentionedLanguages = [...new Set([
+    ...(explicitNorm ? [explicitNorm] : []),
+    ...titleLangs,
+    ...albumLangs,
+    ...artistLangs,
+  ])];
+  const albumHint = rawAlbum || extractAlbumHintFromTitle(rawTitle);
+  const cleanTitle = stripMovieFromTag(rawTitle) || rawTitle;
+  const baseTitle = cleanTitle.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, " ").replace(/\s+/g, " ").trim() || cleanTitle;
+  const artists = splitAllArtists(artist);
+  return {
+    rawTitle,
+    cleanTitle,
+    baseTitle,
+    rawAlbum,
+    albumHint,
+    cleanAlbum: stripAlbumNoise(albumHint),
+    expectedLanguage: explicitNorm || titleLangs[0] || albumLangs[0] || artistLangs[0] || "",
+    mentionedLanguages,
+    artists,
+    primaryArtist: artists[0] || String(artist || "").trim(),
+  };
+}
+
 function scoreYouTubeCandidate(cand, req) {
-  const reqTitleTokens = normalizeTokens(req.title);
+  const reqTitleBase = stripMovieFromTag(req.title) || req.title;
+  const reqTitleTokens = normalizeTokens(reqTitleBase);
   if (!reqTitleTokens.length) return -1;
 
   const primaryArtistRaw = String(req.artist || "")
@@ -429,6 +584,7 @@ function scoreYouTubeCandidate(cand, req) {
     .trim();
   const reqArtistTokens = normalizeTokens(primaryArtistRaw);
   const fullArtistTokens = normalizeTokens(req.artist);
+  const extraArtists = splitAllArtists(req.artist).slice(1);
 
   // Reject altered audio edits unless user explicitly asked for that version
   const variantRegex = /\b(slowed|reverb|sped\s*up|nightcore|8d|432\s*hz|432\s*hertz|bass\s*boosted|instrumental|karaoke|acoustic cover|cover|reaction|type\s+beat|remix|mashup|clean\s+version)\b/i;
@@ -437,13 +593,26 @@ function scoreYouTubeCandidate(cand, req) {
     return -1;
   }
 
+  // Enforce language compatibility when an expected language is known
+  const expectedLang = String(req.expectedLanguage || "").trim().toLowerCase();
+  const candLangText = `${cand.title || ""} ${cand.artist || ""} ${cand.album || ""}`;
+  const candLangs = detectLanguagesInText(candLangText, true);
+  if (expectedLang) {
+    const conflictingRegional = candLangs.some(
+      (l) => l !== expectedLang && REGIONAL_LANGS.includes(l) && !(req.mentionedLanguages || []).includes(l),
+    );
+    if (conflictingRegional) return -1;
+  }
+
   // Extract the song segment if candidate title uses "Artist - Song Title"
   const rawLower = String(cand.title || "").toLowerCase();
   const splitParts = String(cand.title || "").split(/\s+[-–—:]\s+/);
   const segmentTitle = splitParts.length >= 2 ? splitParts.slice(1).join(" ") : cand.title;
 
-  const candTitleTokens = normalizeTokens(cand.title);
-  const segTitleTokens = normalizeTokens(segmentTitle);
+  const candTitleBase = stripMovieFromTag(cand.title) || cand.title;
+  const segTitleBase = stripMovieFromTag(segmentTitle) || segmentTitle;
+  const candTitleTokens = normalizeTokens(candTitleBase);
+  const segTitleTokens = normalizeTokens(segTitleBase);
   const candArtistTokens = normalizeTokens(cand.artist);
 
   const reqCompact = reqTitleTokens.join("");
@@ -482,55 +651,59 @@ function scoreYouTubeCandidate(cand, req) {
   const candDur = Number(cand.duration) || 0;
   if (reqDur > 0 && candDur > 0) {
     const diff = Math.abs(reqDur - candDur);
-    if (diff > Math.max(45, reqDur * 0.45)) return -1;
+    if (diff > Math.max(35, reqDur * 0.35)) return -1;
   }
 
   let score = exactCore ? 120 : 80;
   if (reqArtistTokens.length > 0 && reqArtistTokens.every((t) => candArtistTokens.includes(t))) {
     score += 45;
   }
+  for (const coArtist of extraArtists) {
+    const coToks = normalizeTokens(coArtist);
+    if (coToks.length && coToks.every((t) => haystackArtistTokens.has(t))) score += 16;
+  }
+
+  if (expectedLang && candLangs.includes(expectedLang)) {
+    score += 38;
+  } else if (!expectedLang && candLangs.some((l) => REGIONAL_LANGS.includes(l))) {
+    // Prefer untagged originals over explicitly dubbed regional uploads when no language requested
+    score -= 22;
+  }
+
   if (/\[clean\]|\(clean\)/i.test(rawLower) && !/\bclean\b/i.test(req.title)) score -= 35;
-  if (/official audio/i.test(rawLower)) score += 32;
-  if (/-\s*topic$/i.test(cand.artist || "")) score += 22;
-  if (cand.source === "yt_web" && reqArtistTokens.every((t) => candArtistTokens.includes(t))) score += 18;
+  if (/official audio/i.test(rawLower)) score += 34;
+  if (/-\s*topic$/i.test(cand.artist || "")) score += 26;
+  if (cand.source === "yt_web" && reqArtistTokens.every((t) => candArtistTokens.includes(t))) score += 16;
   if (/\blyrics?\b/i.test(rawLower)) score += 10;
 
-  if (req.album && cand.album) {
-    const reqAlb = normalizeTokens(req.album).join("");
-    const candAlb = normalizeTokens(cand.album).join("");
-    if (reqAlb && candAlb && (candAlb.includes(reqAlb) || reqAlb.includes(candAlb))) {
-      score += 26;
+  const targetAlbum = req.album || req.albumHint || "";
+  if (targetAlbum && cand.album) {
+    const reqAlb = normalizeTokens(stripAlbumNoise(targetAlbum)).join("");
+    const candAlb = normalizeTokens(stripAlbumNoise(cand.album)).join("");
+    if (reqAlb && candAlb) {
+      if (candAlb.includes(reqAlb) || reqAlb.includes(candAlb)) score += 32;
+      else if (reqAlb.length >= 4 && candAlb.length >= 4) score -= 18;
     }
+  } else if (targetAlbum) {
+    const reqAlbToks = normalizeTokens(stripAlbumNoise(targetAlbum));
+    if (reqAlbToks.length && reqAlbToks.every((t) => candTitleTokens.includes(t))) score += 18;
   }
 
   if (reqDur > 0 && candDur > 0) {
     const diff = Math.abs(reqDur - candDur);
-    if (diff <= 4) score += 40;
-    else if (diff <= 12) score += 20;
+    if (diff <= 2) score += 55;
+    else if (diff <= 5) score += 38;
+    else if (diff <= 12) score += 15;
+    else if (diff > 20) score -= 24;
+    if (/\b(?:official\s+video|video\s+song|full\s+video)\b/i.test(rawLower) && diff > 8) {
+      score -= 22;
+    }
   }
 
   return score;
 }
 
-function decodeHtmlEntities(s) {
-  return String(s || "")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
-}
-
-function stripMovieFromTag(s) {
-  return decodeHtmlEntities(s)
-    .replace(/\s*\((?:from|ost|original\s+motion\s+picture[^)]*|bonus\s+track)\b[^)]*\)/gi, " ")
-    .replace(/\s*-\s*(?:tamil|hindi|telugu|malayalam|kannada)\b/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function isStrictAudioMatch(candTitle, candArtists, candDuration, reqTitle, reqArtist, reqDuration) {
+function isStrictAudioMatch(candTitle, candArtists, candDuration, reqTitle, reqArtist, reqDuration, expectedLang = "", candLang = "") {
   const ctRaw = decodeHtmlEntities(candTitle).trim();
   const reqBase = stripMovieFromTag(reqTitle);
   const candBase = stripMovieFromTag(ctRaw);
@@ -550,6 +723,10 @@ function isStrictAudioMatch(candTitle, candArtists, candDuration, reqTitle, reqA
   const allMatch = reqTokens.every((t) => candTokens.includes(t)) && candTokens.length <= reqTokens.length + 2;
   if (!exact && (reqTokens.length === 1 || !allMatch)) return false;
 
+  if (expectedLang && candLang && candLang.toLowerCase() !== expectedLang.toLowerCase()) {
+    return false;
+  }
+
   const primaryArtistRaw = String(reqArtist || "")
     .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\bwith\b)\s*/i)[0]
     .trim();
@@ -561,50 +738,153 @@ function isStrictAudioMatch(candTitle, candArtists, candDuration, reqTitle, reqA
 
   if (reqDuration > 0 && candDuration > 0) {
     const diff = Math.abs(reqDuration - candDuration);
-    if (diff > Math.max(30, reqDuration * 0.35)) return false;
+    if (diff > Math.max(25, reqDuration * 0.25)) return false;
   }
   return true;
 }
 
-async function findDirectAudioStream(title, artist, duration = 0) {
-  const cleanTitle = stripMovieFromTag(title);
-  const coreTitle = stripSongDecorations(cleanTitle) || cleanTitle;
-  const primaryArtist = String(artist || "")
-    .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\bwith\b)\s*/i)[0]
-    ?.trim() || artist;
-  const query = `${primaryArtist} ${coreTitle}`.trim();
-  if (!query) return "";
+function scoreSaavnCandidate(item, ctx, reqDuration = 0) {
+  if (!item?.encrypted_media_url && !item?.song) return -1;
+  const candTitleRaw = decodeHtmlEntities(item.song || "");
+  const candArtistsRaw = decodeHtmlEntities(item.primary_artists || item.music || item.singers || "");
+  const candLang = String(item.language || "").trim().toLowerCase();
+  const candAlbRaw = decodeHtmlEntities(item.more_info?.album || item.album || "");
+  const candDur = Number(item.duration) || 0;
+
+  if (!isStrictAudioMatch(candTitleRaw, candArtistsRaw, candDur, ctx.cleanTitle, ctx.primaryArtist, reqDuration, ctx.expectedLanguage, candLang)) {
+    return -1;
+  }
+
+  const candTitleLangs = detectLanguagesInText(candTitleRaw, true);
+  if (ctx.expectedLanguage) {
+    if (candLang && candLang !== ctx.expectedLanguage) return -1;
+    if (!candLang && candTitleLangs.some((l) => l !== ctx.expectedLanguage && REGIONAL_LANGS.includes(l))) {
+      return -1;
+    }
+  }
+
+  let score = 60;
+  const candTokens = normalizeTokens(stripMovieFromTag(candTitleRaw));
+  const reqTokens = normalizeTokens(ctx.baseTitle);
+  if (candTokens.join("") === reqTokens.join("")) score += 35;
+
+  const candArtistToks = new Set(normalizeTokens(candArtistsRaw));
+  for (const extra of ctx.artists.slice(1)) {
+    const toks = normalizeTokens(extra);
+    if (toks.length && toks.every((t) => candArtistToks.has(t))) score += 16;
+  }
+
+  if (ctx.cleanAlbum && candAlbRaw) {
+    const reqAlb = normalizeTokens(ctx.cleanAlbum).join("");
+    const candAlb = normalizeTokens(stripAlbumNoise(candAlbRaw)).join("");
+    if (reqAlb && candAlb) {
+      if (candAlb === reqAlb || candAlb.includes(reqAlb) || reqAlb.includes(candAlb)) score += 55;
+      else if (reqAlb.length >= 4 && candAlb.length >= 4) score -= 24;
+    }
+  }
+
+  if (ctx.expectedLanguage && candLang === ctx.expectedLanguage) {
+    score += 35;
+  } else if (!ctx.expectedLanguage && !candTitleLangs.some((l) => REGIONAL_LANGS.includes(l))) {
+    score += 14;
+  }
+
+  if (reqDuration > 0 && candDur > 0) {
+    const diff = Math.abs(reqDuration - candDur);
+    if (diff <= 3) score += 52;
+    else if (diff <= 8) score += 30;
+    else if (diff <= 15) score += 10;
+    else if (diff > 20) score -= 35;
+  }
+
+  return score;
+}
+
+async function lookupSaavnBestMatch(title, artist, album = "", duration = 0, explicitLanguage = "", withStreamUrl = true) {
+  const ctx = extractMusicContext(title, artist, album, explicitLanguage);
+  if (!ctx.baseTitle && !ctx.primaryArtist) return null;
 
   const ua = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" };
+  const queries = [
+    `${ctx.primaryArtist} ${ctx.baseTitle}${ctx.expectedLanguage && !ctx.baseTitle.toLowerCase().includes(ctx.expectedLanguage) ? " " + ctx.expectedLanguage : ""}`.trim(),
+  ];
+  if (ctx.cleanAlbum && ctx.cleanAlbum.toLowerCase() !== ctx.baseTitle.toLowerCase()) {
+    queries.push(`${ctx.primaryArtist} ${ctx.baseTitle} ${ctx.cleanAlbum}`.trim());
+  } else if (ctx.expectedLanguage) {
+    queries.push(`${ctx.primaryArtist} ${ctx.baseTitle}`.trim());
+  }
 
-  const jioSaavnTry = (async () => {
-    const sRes = await fetch(
-      `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&n=5&q=${encodeURIComponent(query)}`,
-      { headers: ua, signal: AbortSignal.timeout(3500) },
-    );
-    if (!sRes.ok) return "";
-    const data = await sRes.json();
-    const hit = (data?.results || []).find((item) => {
-      if (!item?.encrypted_media_url || !item?.song) return false;
-      const artists = item.primary_artists || item.music || item.singers || "";
-      return isStrictAudioMatch(item.song, artists, Number(item.duration) || 0, cleanTitle, artist, duration);
-    });
-    if (!hit) return "";
+  const uniqueQueries = [...new Set(queries.filter(Boolean))];
+  const reqDuration = Number(duration) || 0;
+  const fetches = await Promise.allSettled(
+    uniqueQueries.map((q) =>
+      fetch(
+        `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&n=12&q=${encodeURIComponent(q)}`,
+        { headers: ua, signal: AbortSignal.timeout(withStreamUrl ? 3500 : 2500) },
+      ).then((r) => (r.ok ? r.json() : null)),
+    ),
+  );
 
+  const byId = new Map();
+  for (const res of fetches) {
+    if (res.status !== "fulfilled" || !res.value?.results) continue;
+    for (const item of res.value.results) {
+      if (!item?.song) continue;
+      const key = item.id || `${item.song}_${item.album}_${item.duration}`;
+      if (!byId.has(key)) byId.set(key, item);
+    }
+  }
+
+  let best = null;
+  let bestScore = -1;
+  for (const item of byId.values()) {
+    if (withStreamUrl && !item.encrypted_media_url) continue;
+    const sc = scoreSaavnCandidate(item, ctx, reqDuration);
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = item;
+    }
+  }
+  if (!best || bestScore < 40) return null;
+
+  const meta = {
+    title: decodeHtmlEntities(best.song || ""),
+    artist: decodeHtmlEntities(best.primary_artists || best.music || best.singers || ""),
+    album: decodeHtmlEntities(best.more_info?.album || best.album || ""),
+    language: String(best.language || "").trim().toLowerCase(),
+    duration: Number(best.duration) || 0,
+    score: bestScore,
+    streamUrl: "",
+  };
+
+  if (!withStreamUrl || !best.encrypted_media_url) return meta;
+
+  try {
     const tokRes = await fetch(
-      `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${encodeURIComponent(hit.encrypted_media_url)}&bitrate=320&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
+      `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${encodeURIComponent(best.encrypted_media_url)}&bitrate=320&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
       { headers: ua, signal: AbortSignal.timeout(3000) },
     );
-    if (!tokRes.ok) return "";
+    if (!tokRes.ok) return meta;
     const tokJson = await tokRes.json();
-    if (!tokJson?.auth_url) return "";
+    if (!tokJson?.auth_url) return meta;
     const cdn320 = tokJson.auth_url.split("?")[0].replace(/^https?:\/\/[^/]+/, "https://aac.saavncdn.com");
     const h320 = await fetch(cdn320, { method: "HEAD", headers: ua, signal: AbortSignal.timeout(2500) }).catch(() => null);
-    if (h320?.ok) return cdn320;
+    if (h320?.ok) {
+      meta.streamUrl = cdn320;
+      return meta;
+    }
     const cdn160 = cdn320.replace(/_320\.mp4$/i, "_160.mp4");
     const h160 = await fetch(cdn160, { method: "HEAD", headers: ua, signal: AbortSignal.timeout(2500) }).catch(() => null);
-    return h160?.ok ? cdn160 : "";
-  })().catch(() => "");
+    if (h160?.ok) meta.streamUrl = cdn160;
+  } catch (_) {}
+
+  return meta;
+}
+
+async function findDirectAudioStream(title, artist, duration = 0, album = "", explicitLanguage = "") {
+  const ctx = extractMusicContext(title, artist, album, explicitLanguage);
+  const query = `${ctx.primaryArtist} ${ctx.baseTitle}`.trim();
+  if (!query) return "";
 
   const audiusTry = (async () => {
     const aRes = await fetch(
@@ -614,13 +894,16 @@ async function findDirectAudioStream(title, artist, duration = 0) {
     if (!aRes.ok) return "";
     const aJson = await aRes.json();
     const hit = (aJson?.data || []).find((tr) =>
-      tr?.id && tr?.title && isStrictAudioMatch(tr.title, tr.user?.name || "", Number(tr.duration) || 0, cleanTitle, artist, duration),
+      tr?.id && tr?.title && isStrictAudioMatch(tr.title, tr.user?.name || "", Number(tr.duration) || 0, ctx.cleanTitle, artist, duration, ctx.expectedLanguage, ""),
     );
     return hit ? `${AUDIUS_BASE}/tracks/${encodeURIComponent(hit.id)}/stream?app_name=skience` : "";
   })().catch(() => "");
 
-  const [saavnUrl, audiusUrl] = await Promise.all([jioSaavnTry, audiusTry]);
-  return saavnUrl || audiusUrl || "";
+  const [saavnMeta, audiusUrl] = await Promise.all([
+    lookupSaavnBestMatch(title, artist, album, duration, explicitLanguage, true).catch(() => null),
+    audiusTry,
+  ]);
+  return saavnMeta?.streamUrl || audiusUrl || "";
 }
 
 async function fetchInvidiousAudioFormatUrl(videoId) {
@@ -648,18 +931,22 @@ async function fetchInvidiousAudioFormatUrl(videoId) {
   }
 }
 
-async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
+async function resolveYouTubeIds(title, artist, album = "", duration = 0, explicitLanguage = "") {
   const cleanTitle = String(title || "").trim();
   const cleanArtist = String(artist || "").trim();
-  const baseTitle = stripMovieFromTag(cleanTitle) || cleanTitle;
-  const coreTitle = stripSongDecorations(baseTitle) || baseTitle;
-  const primaryArtist = cleanArtist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]?.trim() || cleanArtist;
-  const ytmQuery = `${primaryArtist} ${coreTitle}`.trim();
-  if (!ytmQuery) return { youtubeIds: [], x8rrStreamUrl: "", directStreamUrl: "" };
+  const ctx = extractMusicContext(cleanTitle, cleanArtist, album, explicitLanguage);
+  if (!ctx.baseTitle && !ctx.primaryArtist) {
+    return { youtubeIds: [], matches: [], x8rrStreamUrl: "", directStreamUrl: "", directLanguage: "", directDuration: 0 };
+  }
 
-  const webQuery = `${primaryArtist} - ${coreTitle} official audio`.trim();
+  const langHint = ctx.expectedLanguage && !ctx.baseTitle.toLowerCase().includes(ctx.expectedLanguage) ? ` ${ctx.expectedLanguage}` : "";
+  const ytmQuery = `${ctx.primaryArtist} ${ctx.baseTitle}${langHint}`.trim();
+  const albumSearchHint = !langHint && ctx.cleanAlbum && ctx.cleanAlbum.toLowerCase() !== ctx.baseTitle.toLowerCase()
+    ? ` ${ctx.cleanAlbum}`
+    : "";
+  const webQuery = `${ctx.primaryArtist} - ${ctx.baseTitle}${langHint || albumSearchHint} official audio`.trim();
 
-  const [ytmRes, webRes, directRes] = await Promise.allSettled([
+  const [ytmRes, webRes, saavnRes, audiusRes] = await Promise.allSettled([
     fetchJson(
       `${YTM_BASE}/youtubei/v1/search?prettyPrint=false`,
       {
@@ -685,7 +972,19 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
       headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
       signal: AbortSignal.timeout(5500),
     }).then((r) => (r.ok ? r.text() : "")),
-    findDirectAudioStream(cleanTitle, cleanArtist, Number(duration) || 0),
+    lookupSaavnBestMatch(cleanTitle, cleanArtist, album, Number(duration) || 0, explicitLanguage, true),
+    (async () => {
+      const aRes = await fetch(
+        `${AUDIUS_BASE}/tracks/search?query=${encodeURIComponent(`${ctx.primaryArtist} ${ctx.baseTitle}`.trim())}&limit=5&app_name=skience`,
+        { signal: AbortSignal.timeout(3500) },
+      );
+      if (!aRes.ok) return "";
+      const aJson = await aRes.json();
+      const hit = (aJson?.data || []).find((tr) =>
+        tr?.id && tr?.title && isStrictAudioMatch(tr.title, tr.user?.name || "", Number(tr.duration) || 0, ctx.cleanTitle, cleanArtist, Number(duration) || 0, ctx.expectedLanguage, ""),
+      );
+      return hit ? `${AUDIUS_BASE}/tracks/${encodeURIComponent(hit.id)}/stream?app_name=skience` : "";
+    })(),
   ]);
 
   const rawCandidates = [];
@@ -701,11 +1000,19 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
     }
   }
 
+  const saavnMeta = saavnRes.status === "fulfilled" ? saavnRes.value : null;
+  const inferredLang = ctx.expectedLanguage || (saavnMeta?.score >= 85 ? saavnMeta.language : "");
+  const inferredAlbum = String(album || "").trim() || ctx.albumHint || saavnMeta?.album || "";
+  const inferredDur = Number(duration) || saavnMeta?.duration || 0;
+
   const reqMeta = {
     title: cleanTitle,
     artist: cleanArtist,
-    album: String(album || "").trim(),
-    duration: Number(duration) || 0,
+    album: inferredAlbum,
+    albumHint: ctx.albumHint,
+    duration: inferredDur,
+    expectedLanguage: inferredLang,
+    mentionedLanguages: ctx.mentionedLanguages,
   };
 
   const scored = new Map();
@@ -720,7 +1027,7 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
 
   const verified = [...scored.values()].sort((a, b) => b.score - a.score);
   const youtubeIds = verified.slice(0, 6).map((x) => x.videoId);
-  let directStreamUrl = directRes.status === "fulfilled" ? (directRes.value || "") : "";
+  let directStreamUrl = saavnMeta?.streamUrl || (audiusRes.status === "fulfilled" ? audiusRes.value || "" : "");
   if (!directStreamUrl && youtubeIds[0]) {
     directStreamUrl = await fetchInvidiousAudioFormatUrl(youtubeIds[0]);
   }
@@ -735,6 +1042,8 @@ async function resolveYouTubeIds(title, artist, album = "", duration = 0) {
     matches: verified.slice(0, 6).map((x) => ({ id: x.videoId, title: x.title, artist: x.artist, duration: x.duration })),
     x8rrStreamUrl,
     directStreamUrl,
+    directLanguage: saavnMeta?.language || inferredLang || "",
+    directDuration: saavnMeta?.duration || 0,
   };
 }
 
@@ -1521,11 +1830,17 @@ function buildLyricsResultFromLrcLib(item, sourceName = "lrclib") {
   const plain = String(item.plainLyrics || "").trim() || lines.map((l) => l.text).join("\n");
   const instrumental = Boolean(item.instrumental) && !lines.length && !plain;
   if (!lines.length && !plain && !instrumental) return null;
+  const scriptInfo = classifyLyricsScript(`${item.lyricsfile || ""}\n${item.syncedLyrics || ""}\n${plain}`);
   return {
     found: true,
     source: sourceName,
+    lrclibId: Number(item.id) || null,
     trackName: item.trackName || item.name || "",
     artistName: item.artistName || "",
+    albumName: String(item.albumName || "").trim(),
+    duration: Math.round(Number(item.duration) || 0),
+    script: scriptInfo.dominantScript,
+    language: scriptInfo.dominantLang,
     instrumental,
     hasWordSync,
     lines,
@@ -1533,10 +1848,75 @@ function buildLyricsResultFromLrcLib(item, sourceName = "lrclib") {
   };
 }
 
-function scoreLrcLibCandidate(cand, cleanTitle, primaryArtist, targetDuration) {
+function inspectLyricsLanguageFit(cand, expectedLanguage = "", mentionedLanguages = []) {
+  const expected = String(expectedLanguage || "").trim().toLowerCase();
+  const body = `${cand.lyricsfile || ""}\n${cand.syncedLyrics || ""}\n${cand.plainLyrics || ""}`;
+  const { counts, dominantScript, dominantLang } = classifyLyricsScript(body);
+  const metaLangs = detectLanguagesInText(`${cand.trackName || cand.name || ""} ${cand.albumName || ""}`, true);
+
+  let bonus = 0;
+  if (expected) {
+    const conflictingMeta = metaLangs.some(
+      (l) => l !== expected && REGIONAL_LANGS.includes(l) && !mentionedLanguages.includes(l),
+    );
+    if (conflictingMeta && !metaLangs.includes(expected)) {
+      return { ok: false, bonus: 0, dominantScript, dominantLang };
+    }
+
+    const expectedScript = LANG_TO_SCRIPT[expected] || "";
+    if (expectedScript) {
+      const expCount = counts[expectedScript] || 0;
+      for (const [, otherScript] of Object.entries(LANG_TO_SCRIPT)) {
+        if (!otherScript || otherScript === expectedScript) continue;
+        const otherCount = counts[otherScript] || 0;
+        const factor =
+          (expected === "tamil" && otherScript === "malayalam") ||
+          (expected === "malayalam" && otherScript === "tamil")
+            ? 2.5
+            : 1.5;
+        if (otherCount >= 20 && otherCount > Math.max(15, expCount * factor)) {
+          return { ok: false, bonus: 0, dominantScript, dominantLang };
+        }
+      }
+      if (expCount >= 20) bonus += 24;
+    }
+    if (metaLangs.includes(expected)) bonus += 20;
+  } else if (metaLangs.some((l) => REGIONAL_LANGS.includes(l))) {
+    bonus -= 14;
+  }
+
+  return { ok: true, bonus, dominantScript, dominantLang };
+}
+
+function scoreLrcLibCandidate(cand, opts) {
   if (!cand || (!cand.lyricsfile && !cand.syncedLyrics && !cand.plainLyrics && !cand.instrumental)) return -1;
-  const candTitle = normalizeTokens(cand.trackName || cand.name || "").join(" ");
-  const reqTitle = normalizeTokens(cleanTitle).join(" ");
+  const {
+    cleanTitle = "",
+    reqTitleRaw = "",
+    primaryArtist = "",
+    artists = [],
+    targetDuration = 0,
+    album = "",
+    expectedLanguage = "",
+    mentionedLanguages = [],
+  } = typeof opts === "object" && opts !== null
+    ? opts
+    : { cleanTitle: opts, primaryArtist: arguments[2], targetDuration: arguments[3] };
+
+  const candTitleRaw = String(cand.trackName || cand.name || "");
+  const candMetaStr = `${candTitleRaw} ${cand.albumName || ""}`;
+  const reqRawStr = String(reqTitleRaw || cleanTitle || "");
+
+  // Reject altered edits unless requested (and reject plain originals when user specifically requested chill house / slow trap / remix / lofi)
+  const candVariantRx = /\b(slowed|reverb|sped\s*up|nightcore|8d|lofi|chill\s*house|slow\s*trap|trap\s*mix|remix|mashup|karaoke|instrumental|cover|unplugged|live)\b/i;
+  const candVar = candMetaStr.match(candVariantRx);
+  if (candVar && !new RegExp(candVar[1].replace(/\s+/g, "\\s+"), "i").test(reqRawStr)) {
+    return -1;
+  }
+
+  const candBase = stripMovieFromTag(candTitleRaw) || candTitleRaw;
+  const candTitle = normalizeTokens(candBase).join(" ");
+  const reqTitle = normalizeTokens(stripMovieFromTag(cleanTitle) || cleanTitle).join(" ");
   const candArtist = stripSongDecorations(cand.artistName || "");
   const reqArtist = stripSongDecorations(primaryArtist || "");
 
@@ -1548,22 +1928,56 @@ function scoreLrcLibCandidate(cand, cleanTitle, primaryArtist, targetDuration) {
     const candToks = candTitle.split(" ").filter(Boolean);
     const hits = candToks.filter((t) => reqSet.has(t)).length;
     if (!hits) return -1;
+    if (reqSet.size === 1) return -1;
     score += hits * 10;
   }
 
   if (reqArtist && (candArtist === reqArtist || candArtist.includes(reqArtist) || reqArtist.includes(candArtist))) {
     score += 45;
   }
-  if (targetDuration > 0 && Number(cand.duration) > 0) {
-    const diff = Math.abs(Number(cand.duration) - targetDuration);
-    if (diff <= 4) score += 25;
-    else if (diff <= 12) score += 10;
-    else if (diff > 45) score -= 25;
+  const candArtistToks = new Set(normalizeTokens(cand.artistName || ""));
+  for (const extra of artists.slice(1)) {
+    const toks = normalizeTokens(extra);
+    if (toks.length && toks.every((t) => candArtistToks.has(t))) score += 12;
   }
+
+  const candDur = Math.round(Number(cand.duration) || 0);
+  const tgtDur = Math.round(Number(targetDuration) || 0);
   const lf = String(cand.lyricsfile || "");
-  if (lf.includes("words:")) score += 32;
-  else if (lf) score += 20;
-  else if (cand.syncedLyrics) score += 12;
+  const hasSynced = Boolean(lf.trim() || String(cand.syncedLyrics || "").trim());
+
+  if (tgtDur > 0 && candDur > 0) {
+    const diff = Math.abs(candDur - tgtDur);
+    const maxAllowed = hasSynced ? Math.max(8, Math.round(tgtDur * 0.08)) : Math.max(25, Math.round(tgtDur * 0.25));
+    if (diff > maxAllowed) return -1;
+    if (diff <= 1) score += 55;
+    else if (diff <= 3) score += 36;
+    else if (diff <= 6) score += 18;
+    else if (diff <= 10) score += 4;
+    else score -= 18;
+  }
+
+  const reqAlbNorm = normalizeTokens(stripAlbumNoise(album || "")).join("");
+  const candAlbNorm = normalizeTokens(stripAlbumNoise(cand.albumName || "")).join("");
+  if (reqAlbNorm && candAlbNorm) {
+    if (candAlbNorm === reqAlbNorm || candAlbNorm.includes(reqAlbNorm) || reqAlbNorm.includes(candAlbNorm)) {
+      score += 44;
+    } else {
+      const reqAlbToks = new Set(normalizeTokens(stripAlbumNoise(album || "")).filter((t) => t.length >= 4));
+      const candAlbToks = normalizeTokens(stripAlbumNoise(cand.albumName || ""));
+      if (candAlbToks.some((t) => reqAlbToks.has(t))) score += 16;
+      else score -= 12;
+    }
+  }
+
+  const langFit = inspectLyricsLanguageFit(cand, expectedLanguage, mentionedLanguages);
+  if (!langFit.ok) return -1;
+  score += langFit.bonus;
+
+  if (lf.includes("words:")) score += 22;
+  else if (lf) score += 14;
+  else if (cand.syncedLyrics) score += 10;
+
   return score;
 }
 
@@ -1608,104 +2022,200 @@ async function fetchYtmLyricsFallback(videoId) {
       .join("\n")
       .trim();
     if (!text) return null;
+    const scriptInfo = classifyLyricsScript(text);
     return {
       found: true,
       source: "ytm",
+      lrclibId: null,
       trackName: "",
       artistName: "",
+      albumName: "",
+      duration: 0,
+      script: scriptInfo.dominantScript,
+      language: scriptInfo.dominantLang,
       instrumental: false,
       hasWordSync: false,
       lines: [],
       plain: text,
+      alternatives: [],
     };
   } catch (_) {
     return null;
   }
 }
 
-async function handleLyrics(title, artist, album = "", duration = 0, videoId = "") {
-  const cleanTitle = stripMovieFromTag(String(title || "").trim()) || String(title || "").trim();
-  const baseTitle = cleanTitle.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, " ").replace(/\s+/g, " ").trim() || cleanTitle;
-  const cleanArtist = String(artist || "").replace(/\s*-\s*Topic$/i, "").trim();
-  const primaryArtist = cleanArtist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|•)\s*/i)[0]?.trim() || cleanArtist;
+async function handleLyrics(title, artist, album = "", duration = 0, videoId = "", explicitLanguage = "", lrclibId = 0) {
+  const ctx = extractMusicContext(title, artist, album, explicitLanguage);
+  const baseTitle = ctx.baseTitle;
+  const primaryArtist = ctx.primaryArtist;
   const targetDur = Math.round(Number(duration) || 0);
-  if (!baseTitle && !videoId) {
-    return { found: false, source: "", instrumental: false, hasWordSync: false, lines: [], plain: "" };
+  const requestedId = Math.round(Number(lrclibId) || 0);
+  if (!baseTitle && !videoId && requestedId <= 0) {
+    return { found: false, source: "", instrumental: false, hasWordSync: false, lines: [], plain: "", alternatives: [] };
   }
 
   const headers = { "User-Agent": "skience.io/1.0 (https://skienceisthebest.vercel.app)" };
+  const allCandsById = new Map();
+  const addCandidate = (cand) => {
+    if (!cand || typeof cand !== "object") return;
+    if (!cand.lyricsfile && !cand.syncedLyrics && !cand.plainLyrics && !cand.instrumental) return;
+    const key = cand.id ? `id:${cand.id}` : `${cand.trackName || ""}|${cand.artistName || ""}|${cand.albumName || ""}|${cand.duration || 0}`;
+    if (!allCandsById.has(key)) allCandsById.set(key, cand);
+  };
 
-  let directFallback = null;
-
-  // 1. Direct exact LRCLIB lookup
+  // Run LRCLIB queries, optional explicit lrclibId fetch, and fast JioSaavn metadata disambiguation in parallel
+  const tasks = [];
+  if (requestedId > 0) {
+    tasks.push({
+      kind: "explicitId",
+      promise: fetchJson(`https://lrclib.net/api/get/${requestedId}`, { headers }, 4500),
+    });
+  }
   if (baseTitle && primaryArtist) {
+    const getUrl = new URL("https://lrclib.net/api/get");
+    getUrl.searchParams.set("artist_name", primaryArtist);
+    getUrl.searchParams.set("track_name", baseTitle);
+    if (ctx.albumHint) getUrl.searchParams.set("album_name", ctx.albumHint);
+    if (targetDur > 0) getUrl.searchParams.set("duration", String(targetDur));
+    tasks.push({ kind: "get", promise: fetchJson(getUrl.toString(), { headers }, 4500) });
+
+    const su = new URL("https://lrclib.net/api/search");
+    su.searchParams.set("track_name", baseTitle);
+    su.searchParams.set("artist_name", primaryArtist);
+    tasks.push({ kind: "search", promise: fetchJson(su.toString(), { headers }, 4500) });
+  }
+  if (baseTitle) {
+    const qUrl = new URL("https://lrclib.net/api/search");
+    qUrl.searchParams.set("q", `${primaryArtist} ${baseTitle}`.trim());
+    tasks.push({ kind: "search", promise: fetchJson(qUrl.toString(), { headers }, 4500) });
+
+    if (ctx.cleanAlbum && ctx.cleanAlbum.toLowerCase() !== baseTitle.toLowerCase()) {
+      const albUrl = new URL("https://lrclib.net/api/search");
+      albUrl.searchParams.set("q", `${baseTitle} ${ctx.cleanAlbum}`.trim());
+      tasks.push({ kind: "search", promise: fetchJson(albUrl.toString(), { headers }, 4500) });
+    }
+  }
+
+  const saavnPromise =
+    baseTitle && primaryArtist
+      ? lookupSaavnBestMatch(title, artist, album, targetDur, explicitLanguage, false).catch(() => null)
+      : Promise.resolve(null);
+
+  const [settledTasks, saavnMeta] = await Promise.all([
+    Promise.allSettled(tasks.map((t) => t.promise)),
+    saavnPromise,
+  ]);
+
+  let explicitPickedCand = null;
+  settledTasks.forEach((res, idx) => {
+    if (res.status !== "fulfilled" || !res.value) return;
+    const kind = tasks[idx].kind;
+    if (kind === "explicitId") {
+      explicitPickedCand = res.value;
+      addCandidate(res.value);
+    } else if (kind === "get") {
+      addCandidate(res.value);
+    } else if (Array.isArray(res.value)) {
+      for (const item of res.value) addCandidate(item);
+    }
+  });
+
+  const effectiveLang = ctx.expectedLanguage || (saavnMeta?.score >= 85 ? saavnMeta.language : "");
+  const effectiveAlbum = String(album || "").trim() || ctx.albumHint || saavnMeta?.album || "";
+  const effectiveDuration = targetDur || saavnMeta?.duration || 0;
+
+  // If JioSaavn revealed an album or language we didn't have in the initial search, fetch album-scoped LRCLIB candidates too
+  const inferredCleanAlb = stripAlbumNoise(effectiveAlbum);
+  if (
+    baseTitle &&
+    inferredCleanAlb &&
+    inferredCleanAlb.toLowerCase() !== ctx.cleanAlbum.toLowerCase() &&
+    inferredCleanAlb.toLowerCase() !== baseTitle.toLowerCase()
+  ) {
     try {
-      const u = new URL("https://lrclib.net/api/get");
-      u.searchParams.set("artist_name", primaryArtist);
-      u.searchParams.set("track_name", baseTitle);
-      if (album) u.searchParams.set("album_name", String(album).trim());
-      if (targetDur > 0) u.searchParams.set("duration", String(targetDur));
-      const direct = await fetchJson(u.toString(), { headers }, 4500);
-      const parsed = buildLyricsResultFromLrcLib(direct, "lrclib");
-      if (parsed && parsed.hasWordSync) return parsed;
-      if (parsed && (parsed.lines.length || parsed.plain || parsed.instrumental)) {
-        directFallback = parsed;
+      const albUrl2 = new URL("https://lrclib.net/api/search");
+      albUrl2.searchParams.set("q", `${baseTitle} ${inferredCleanAlb}`.trim());
+      const extra = await fetchJson(albUrl2.toString(), { headers }, 3500);
+      if (Array.isArray(extra)) {
+        for (const item of extra) addCandidate(item);
       }
     } catch (_) {}
   }
 
-  // 2. Scored LRCLIB search fallback (upgrades to word-sync at close duration or recovers feat./remix/non-English titles)
-  try {
-    const searches = [];
-    if (baseTitle && primaryArtist) {
-      const su = new URL("https://lrclib.net/api/search");
-      su.searchParams.set("track_name", baseTitle);
-      su.searchParams.set("artist_name", primaryArtist);
-      searches.push(fetchJson(su.toString(), { headers }, 4500));
-    }
-    const qUrl = new URL("https://lrclib.net/api/search");
-    qUrl.searchParams.set("q", `${primaryArtist} ${baseTitle}`.trim());
-    searches.push(fetchJson(qUrl.toString(), { headers }, 4500));
+  const scoreOpts = {
+    cleanTitle: baseTitle,
+    reqTitleRaw: title,
+    primaryArtist,
+    artists: ctx.artists,
+    targetDuration: effectiveDuration,
+    album: effectiveAlbum,
+    expectedLanguage: effectiveLang,
+    mentionedLanguages: ctx.mentionedLanguages,
+  };
 
-    const results = await Promise.allSettled(searches);
-    const allCands = [];
-    for (const r of results) {
-      if (r.status === "fulfilled" && Array.isArray(r.value)) allCands.push(...r.value);
-    }
-    const ranked = allCands
-      .map((c) => ({ c, s: scoreLrcLibCandidate(c, baseTitle, primaryArtist, targetDur) }))
-      .filter((x) => x.s >= 35)
-      .sort((a, b) => b.s - a.s);
-    for (const entry of ranked) {
-      const parsed = buildLyricsResultFromLrcLib(entry.c, "lrclib");
-      if (!parsed) continue;
-      if (directFallback?.lines?.length) {
-        const candDur = Number(entry.c?.duration) || 0;
-        const durClose = !targetDur || !candDur || Math.abs(candDur - targetDur) <= 8;
-        if (parsed.hasWordSync && durClose) return parsed;
-        continue;
-      }
-      if (directFallback && !parsed.lines.length) continue;
-      return parsed;
-    }
-  } catch (_) {}
+  const ranked = [...allCandsById.values()]
+    .map((c) => {
+      const score = scoreLrcLibCandidate(c, scoreOpts);
+      if (score < 35) return null;
+      const parsed = buildLyricsResultFromLrcLib(c, "lrclib");
+      if (!parsed) return null;
+      return { c, score, parsed };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score);
 
-  if (directFallback) return directFallback;
+  const alternatives = ranked
+    .filter((x) => x.parsed.lrclibId)
+    .slice(0, 6)
+    .map((x) => ({
+      id: x.parsed.lrclibId,
+      trackName: x.parsed.trackName,
+      artistName: x.parsed.artistName,
+      albumName: x.parsed.albumName,
+      duration: x.parsed.duration,
+      hasWordSync: x.parsed.hasWordSync,
+      synced: Boolean(x.parsed.lines?.length),
+      script: x.parsed.script,
+      language: x.parsed.language,
+    }));
+
+  if (requestedId > 0 && explicitPickedCand) {
+    const explicitParsed = buildLyricsResultFromLrcLib(explicitPickedCand, "lrclib");
+    if (explicitParsed) {
+      return {
+        ...explicitParsed,
+        language: effectiveLang || explicitParsed.language || "",
+        alternatives,
+      };
+    }
+  }
+
+  if (ranked.length > 0) {
+    const top = ranked[0].parsed;
+    return {
+      ...top,
+      language: effectiveLang || top.language || "",
+      alternatives,
+    };
+  }
 
   // 3. YouTube Music lyrics tab fallback
   let fallbackVid = String(videoId || "").trim();
   if (!fallbackVid && baseTitle) {
     try {
-      const resolved = await resolveYouTubeIds(baseTitle, primaryArtist, album, targetDur);
+      const resolved = await resolveYouTubeIds(title, artist, effectiveAlbum, effectiveDuration, effectiveLang);
       fallbackVid = resolved?.youtubeIds?.[0] || "";
     } catch (_) {}
   }
   if (fallbackVid) {
     const ytmLyrics = await fetchYtmLyricsFallback(fallbackVid);
-    if (ytmLyrics) return ytmLyrics;
+    if (ytmLyrics) {
+      if (effectiveLang && !ytmLyrics.language) ytmLyrics.language = effectiveLang;
+      return ytmLyrics;
+    }
   }
 
-  return { found: false, source: "", instrumental: false, hasWordSync: false, lines: [], plain: "" };
+  return { found: false, source: "", instrumental: false, hasWordSync: false, lines: [], plain: "", alternatives: [] };
 }
 
 module.exports = async (req, res) => {
@@ -1735,7 +2245,13 @@ module.exports = async (req, res) => {
     }
     if (action === "resolve") {
       return res.status(200).json(
-        await resolveYouTubeIds(query.title || "", query.artist || "", query.album || "", Number(query.duration) || 0),
+        await resolveYouTubeIds(
+          query.title || "",
+          query.artist || "",
+          query.album || "",
+          Number(query.duration) || 0,
+          query.language || "",
+        ),
       );
     }
     if (action === "lyrics") {
@@ -1746,6 +2262,8 @@ module.exports = async (req, res) => {
           query.album || "",
           Number(query.duration) || 0,
           query.videoId || "",
+          query.language || "",
+          Number(query.lrclibId) || 0,
         ),
       );
     }
