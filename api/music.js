@@ -671,10 +671,11 @@ function scoreYouTubeCandidate(cand, req) {
   }
 
   if (/\[clean\]|\(clean\)/i.test(rawLower) && !/\bclean\b/i.test(req.title)) score -= 35;
-  if (/official audio/i.test(rawLower)) score += 34;
-  if (/-\s*topic$/i.test(cand.artist || "")) score += 26;
-  if (cand.source === "yt_web" && reqArtistTokens.every((t) => candArtistTokens.includes(t))) score += 16;
-  if (/\blyrics?\b/i.test(rawLower)) score += 10;
+  if (cand.source === "ytm") score += 42;
+  if (/-\s*topic$/i.test(cand.artist || "")) score += 24;
+  if (/official audio/i.test(rawLower)) score += 22;
+  if (cand.source === "yt_web" && reqArtistTokens.every((t) => candArtistTokens.includes(t))) score += 6;
+  if (/\blyrics?\b/i.test(rawLower)) score += 6;
 
   const targetAlbum = req.album || req.albumHint || "";
   if (targetAlbum && cand.album) {
@@ -691,12 +692,13 @@ function scoreYouTubeCandidate(cand, req) {
 
   if (reqDur > 0 && candDur > 0) {
     const diff = Math.abs(reqDur - candDur);
-    if (diff <= 2) score += 55;
-    else if (diff <= 5) score += 38;
-    else if (diff <= 12) score += 15;
-    else if (diff > 20) score -= 24;
-    if (/\b(?:official\s+video|video\s+song|full\s+video)\b/i.test(rawLower) && diff > 8) {
-      score -= 22;
+    if (diff <= 1) score += 70;
+    else if (diff <= 2) score += 54;
+    else if (diff <= 3) score += 28;
+    else if (diff > 10) score -= 38;
+    else if (diff > 4) score -= 18;
+    if (/\b(?:official\s+video|video\s+song|full\s+video)\b/i.test(rawLower) && diff > 4) {
+      score -= 26;
     }
   }
 
@@ -1669,9 +1671,11 @@ function parseLrcLibLyricsFile(yamlText) {
     lines.push(entry);
   }
 
+  lines.sort((a, b) => a.timeMs - b.timeMs);
+
   const estimateVocalEnd = (line, nextTime) => {
     const span = nextTime - line.timeMs;
-    if (span <= 6200) return Math.max(line.timeMs + 350, nextTime);
+    if (span <= 7500) return Math.max(line.timeMs + 350, nextTime);
     const estDur = Math.max(2200, Math.min(5000, line.text.length * 65 + 850));
     return Math.min(nextTime - 1800, line.timeMs + estDur);
   };
@@ -1806,7 +1810,7 @@ function parseSyncedLrcText(lrcText) {
     if (!cur._explicitEnd) {
       if (next) {
         const span = next.timeMs - cur.timeMs;
-        if (span > 6200) {
+        if (span > 7500) {
           const estDur = Math.max(2200, Math.min(5000, cur.text.length * 65 + 850));
           cur.endMs = Math.min(next.timeMs - 1800, cur.timeMs + estDur);
         } else {

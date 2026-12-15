@@ -15785,7 +15785,7 @@ class SkienceOfflineVault {
       if (!res.ok) return null;
       const data = await res.json();
       if (data && data.found && (data.lines?.length || data.plain || data.instrumental)) {
-        data.lyricsVersion = 2;
+        data.lyricsVersion = 3;
         return data;
       }
     } catch (_) {}
@@ -18204,6 +18204,15 @@ class SkienceMusicPlayer {
     this.currentTrack = track;
     this.isPlaying = false;
     this.isBuffering = false;
+    this.mode = "idle";
+    this.stopLyricsLoop();
+    this.audio.pause();
+    try {
+      this.audio.removeAttribute("src");
+      this.audio.load();
+    } catch (_) {}
+    this.stopYtPlayer();
+    this.updateStageVisibility();
     this.ytCandidates = [];
     this.ytCandidateIndex = 0;
     this._triedDirectFallbackFor = null;
@@ -18236,10 +18245,6 @@ class SkienceMusicPlayer {
         bgMusic.pause();
       }
     }
-
-    // Reset current playback targets cleanly
-    this.audio.pause();
-    this.stopYtPlayer();
 
     const offlineMeta = this.offlineVault.getTrackMeta(track);
     if (offlineMeta) {
@@ -18480,7 +18485,7 @@ class SkienceMusicPlayer {
                     trKey: String(this.currentTrack?.id || ""),
                     rawSec: nowSec,
                     wallMs: performance.now(),
-                    extrapolatedMs: nowSec * 1000
+                    baseMs: nowSec * 1000
                   };
                   const ytDur = Math.round(Number(this.ytPlayer?.getDuration?.()) || 0);
                   if (ytDur > 0) {
@@ -18612,24 +18617,25 @@ class SkienceMusicPlayer {
       if (!this.isPlaying || this.isBuffering) return rawSec * 1000;
       const trKey = String(this.currentTrack?.id || "");
       const nowPerf = performance.now();
-      if (!this._ytClockAnchor || this._ytClockAnchor.trKey !== trKey) {
-        this._ytClockAnchor = { trKey, rawSec, wallMs: nowPerf, extrapolatedMs: rawSec * 1000 };
-      } else if (Math.abs(rawSec - this._ytClockAnchor.rawSec) > 0.005) {
-        const prevBase = Number.isFinite(this._ytClockAnchor.extrapolatedMs)
-          ? this._ytClockAnchor.extrapolatedMs
-          : this._ytClockAnchor.rawSec * 1000;
-        const prevExtrapolated = prevBase + Math.max(0, nowPerf - this._ytClockAnchor.wallMs);
       const measuredMs = rawSec * 1000;
-      const drift = measuredMs - prevExtrapolated;
-      const smoothedMs = Math.abs(drift) > 450
-        ? measuredMs
-        : (drift < 0 && drift > -120 ? prevExtrapolated : prevExtrapolated + drift * 0.45);
-      this._ytClockAnchor = { trKey, rawSec, wallMs: nowPerf, extrapolatedMs: Math.max(0, smoothedMs) };
+      if (!this._ytClockAnchor || this._ytClockAnchor.trKey !== trKey) {
+        this._ytClockAnchor = { trKey, rawSec, wallMs: nowPerf, baseMs: measuredMs };
+      } else if (Math.abs(rawSec - this._ytClockAnchor.rawSec) > 0.004) {
+        const prevBase = Number.isFinite(this._ytClockAnchor.baseMs)
+          ? this._ytClockAnchor.baseMs
+          : this._ytClockAnchor.rawSec * 1000;
+        const predictedMs = prevBase + Math.min(180, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
+        const drift = measuredMs - predictedMs;
+        // Pull swiftly to actual YouTube timestamp while ignoring sub-frame (<22ms) jitter
+        const nextBase = Math.abs(drift) > 220
+          ? measuredMs
+          : (drift < 0 && drift > -22 ? predictedMs : predictedMs + drift * 0.85);
+        this._ytClockAnchor = { trKey, rawSec, wallMs: nowPerf, baseMs: Math.max(0, nextBase) };
       }
-      const elapsedSinceTick = Math.min(1200, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
-      const baseMs = Number.isFinite(this._ytClockAnchor.extrapolatedMs)
-        ? this._ytClockAnchor.extrapolatedMs
-        : rawSec * 1000;
+      const elapsedSinceTick = Math.min(180, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
+      const baseMs = Number.isFinite(this._ytClockAnchor.baseMs)
+        ? this._ytClockAnchor.baseMs
+        : measuredMs;
       return Math.max(0, baseMs + elapsedSinceTick);
     }
     return 0;
@@ -18654,7 +18660,7 @@ class SkienceMusicPlayer {
         trKey: String(this.currentTrack?.id || ""),
         rawSec: safeSec,
         wallMs: performance.now(),
-        extrapolatedMs: safeSec * 1000
+        baseMs: safeSec * 1000
       };
     }
     if (this.lyricsOpen && Number.isFinite(seconds)) {
@@ -18964,7 +18970,7 @@ class SkienceMusicPlayer {
     if (!forceRefresh && lrclibId <= 0) {
       if (offlineMeta?.lyrics && (offlineMeta.lyrics.lines?.length || offlineMeta.lyrics.plain || offlineMeta.lyrics.instrumental)) {
         this.renderLyricsView({ ...offlineMeta.lyrics, fromOfflineVault: true }, key);
-        if (offlineMeta.lyrics.lyricsVersion === 2 || navigator.onLine === false) return;
+        if (offlineMeta.lyrics.lyricsVersion === 3 || navigator.onLine === false) return;
         const upgraded = await this.offlineVault.fetchTrackLyricsJson(track, reqOpts);
         if (upgraded && upgraded.found && this._lyricsTrackKey === key) {
           this._lyricsCache.set(key, upgraded);
@@ -18974,7 +18980,7 @@ class SkienceMusicPlayer {
         return;
       }
 
-      if (this._lyricsCache.has(key) && this._lyricsCache.get(key)?.lyricsVersion === 2) {
+      if (this._lyricsCache.has(key) && this._lyricsCache.get(key)?.lyricsVersion === 3) {
         this.renderLyricsView(this._lyricsCache.get(key), key);
         return;
       }
@@ -19002,7 +19008,7 @@ class SkienceMusicPlayer {
     if (result.found) {
       if (lrclibId > 0) result.fromExplicitUserPick = true;
       this._lyricsCache.set(key, result);
-      if (offlineMeta && (!offlineMeta.lyrics || forceRefresh || lrclibId > 0 || offlineMeta.lyrics.lyricsVersion !== 2)) {
+      if (offlineMeta && (!offlineMeta.lyrics || forceRefresh || lrclibId > 0 || offlineMeta.lyrics.lyricsVersion !== 3)) {
         this.offlineVault.updateTrackLyrics(offlineMeta.id || track, result).catch(() => {});
       }
     }
@@ -19105,7 +19111,7 @@ class SkienceMusicPlayer {
 
     if (lines.length) {
       const frag = document.createDocumentFragment();
-      if (lines[0].timeMs >= 1800) {
+      if (lines[0].timeMs >= 2500) {
         const introGap = this.createLyricsGapEl(0, lines[0].timeMs);
         this._lyricsGapEls.push(introGap);
         frag.appendChild(introGap.el);
@@ -19116,16 +19122,17 @@ class SkienceMusicPlayer {
         const nextLine = idx + 1 < lines.length ? lines[idx + 1] : null;
         const nextStart = nextLine ? (Number(nextLine.timeMs) || 0) : startMs + 4500;
         let effEndMs = Number(line.endMs) || 0;
+        const hasRealWords = Array.isArray(line.words) && line.words.length > 0;
 
-        if (Array.isArray(line.words) && line.words.length > 0) {
+        if (hasRealWords) {
           const lastWordEnd = Number(line.words[line.words.length - 1].endMs) || 0;
           if (!effEndMs || effEndMs <= startMs) effEndMs = Math.max(startMs + 350, lastWordEnd);
           else if (nextLine && effEndMs >= nextStart - 250 && lastWordEnd + 1500 < nextStart) {
             effEndMs = Math.max(startMs + 350, lastWordEnd + 200);
           }
-        } else if (!effEndMs || effEndMs <= startMs || (nextLine && effEndMs >= nextStart - 150 && nextStart - startMs > 6200)) {
+        } else if (!effEndMs || effEndMs <= startMs || (nextLine && effEndMs >= nextStart - 150 && nextStart - startMs > 7500)) {
           const span = nextStart - startMs;
-          if (nextLine && span > 6200) {
+          if (nextLine && span > 7500) {
             const estDur = Math.max(2200, Math.min(5000, String(line.text || "").length * 65 + 850));
             effEndMs = Math.min(nextStart - 1800, startMs + estDur);
           } else {
@@ -19137,9 +19144,8 @@ class SkienceMusicPlayer {
         lineEl.className = "music-lyric-line";
         lineEl.dataset.lyricIdx = String(idx);
 
-        const sourceWords = Array.isArray(line.words) && line.words.length > 0
-          ? line.words
-          : this.synthesizeLineWords(line, effEndMs);
+        // Only run word-by-word sweep when true word timestamps exist; line-synced lines illuminate crisp full white instantaneously with zero lag
+        const sourceWords = hasRealWords ? line.words : [];
 
         const wordObjs = [];
         if (sourceWords.length > 0) {
@@ -19189,7 +19195,7 @@ class SkienceMusicPlayer {
           words: wordObjs
         });
 
-        if (nextLine && nextStart - effEndMs >= 2000) {
+        if (nextLine && nextStart - effEndMs >= 5000) {
           const interGap = this.createLyricsGapEl(effEndMs, nextStart);
           this._lyricsGapEls.push(interGap);
           frag.appendChild(interGap.el);
@@ -19228,7 +19234,37 @@ class SkienceMusicPlayer {
     const ch = container.clientHeight;
     if (!ch) return;
     const targetTop = Math.max(0, el.offsetTop - ch * 0.36 + el.offsetHeight * 0.5);
-    container.scrollTo({ top: targetTop, behavior: instant ? "auto" : "smooth" });
+    if (this._lyricsScrollTweenRaf) {
+      cancelAnimationFrame(this._lyricsScrollTweenRaf);
+      this._lyricsScrollTweenRaf = null;
+    }
+    if (instant) {
+      container.scrollTop = targetTop;
+      return;
+    }
+    const startTop = container.scrollTop;
+    const delta = targetTop - startTop;
+    if (Math.abs(delta) < 2) {
+      container.scrollTop = targetTop;
+      return;
+    }
+    const duration = 175;
+    const t0 = performance.now();
+    const step = (now) => {
+      if (!this.lyricsOpen || this._lyricsManualScroll) {
+        this._lyricsScrollTweenRaf = null;
+        return;
+      }
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      container.scrollTop = startTop + delta * eased;
+      if (p < 1) {
+        this._lyricsScrollTweenRaf = requestAnimationFrame(step);
+      } else {
+        this._lyricsScrollTweenRaf = null;
+      }
+    };
+    this._lyricsScrollTweenRaf = requestAnimationFrame(step);
   }
 
   startLyricsLoop() {
@@ -19248,6 +19284,10 @@ class SkienceMusicPlayer {
     if (this._lyricsRaf) {
       cancelAnimationFrame(this._lyricsRaf);
       this._lyricsRaf = null;
+    }
+    if (this._lyricsScrollTweenRaf) {
+      cancelAnimationFrame(this._lyricsScrollTweenRaf);
+      this._lyricsScrollTweenRaf = null;
     }
   }
 
@@ -19274,10 +19314,10 @@ class SkienceMusicPlayer {
     const lineTargetIdx = activeGap ? -1 : nextIdx;
     const pastBoundaryIdx = activeGap ? nextIdx : (lineTargetIdx - 1);
 
-    // Pre-cue scroll slightly ahead (~140ms) right before the next lyric starts
+    // Pre-cue scroll right before the next lyric starts so the 175ms scroll lands cleanly on the downbeat
     if (!activeGap && lineTargetIdx + 1 < lines.length) {
       const nextLineObj = lines[lineTargetIdx + 1];
-      if (nextLineObj.timeMs - nowMs <= 140 && nextLineObj.timeMs - nowMs > 0 && this._lyricsPreScrolledIdx !== lineTargetIdx + 1) {
+      if (nextLineObj.timeMs - nowMs <= 180 && nextLineObj.timeMs - nowMs > 0 && this._lyricsPreScrolledIdx !== lineTargetIdx + 1) {
         this._lyricsPreScrolledIdx = lineTargetIdx + 1;
         this.scrollLyricElementToCenter(nextLineObj.el, false);
       }
@@ -19379,7 +19419,7 @@ class SkienceMusicPlayer {
               w.el.classList.remove("is-past");
               w.el.classList.add("is-active");
             }
-            if (Math.abs(pct - w._lastWp) >= 0.8) {
+            if (Math.abs(pct - w._lastWp) >= 0.25) {
               w._lastWp = pct;
               w.el.style.setProperty("--wp", `${pct.toFixed(1)}%`);
             }
@@ -19395,7 +19435,7 @@ class SkienceMusicPlayer {
   }
 
   async syncMissingOfflineLyrics(triggerBtn) {
-    const tracks = this.offlineVault.listTracks().filter((t) => t.title && (!t.lyrics || t.lyrics.lyricsVersion !== 2));
+    const tracks = this.offlineVault.listTracks().filter((t) => t.title && (!t.lyrics || t.lyrics.lyricsVersion !== 3));
     if (!tracks.length) {
       this._lastOfflineStatus = "All offline songs already have synced lyrics cached.";
       this.renderDownloads();
