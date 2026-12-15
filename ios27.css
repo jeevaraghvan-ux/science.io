@@ -5501,30 +5501,35 @@ body.music-lyrics-open #music-player-section.drawer-open {
   display: inline-block;
   color: inherit;
   transform: translate3d(0, 0, 0);
+  transition: transform 0.05s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .music-lyric-line.is-active .music-lyric-word {
+  color: rgba(255, 255, 255, 0.30);
+}
+
+.music-lyric-line.is-active .music-lyric-word.is-active {
   --wp: 0%;
   color: transparent;
   background-image: linear-gradient(
     90deg,
     #ffffff 0%,
-    #ffffff max(0%, calc(var(--wp) - 5%)),
-    rgba(255, 255, 255, 0.36) min(100%, calc(var(--wp) + 5%)),
-    rgba(255, 255, 255, 0.36) 100%
+    #ffffff max(0%, calc(var(--wp) - 4%)),
+    rgba(255, 255, 255, 0.30) min(100%, calc(var(--wp) + 4%)),
+    rgba(255, 255, 255, 0.30) 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  transition: transform 0.07s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.music-lyric-line.is-active .music-lyric-word.is-active {
-  transform: translate3d(0, -1.6px, 0);
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.42));
+  transform: translate3d(0, -2.5px, 0);
 }
 
 .music-lyric-line.is-active .music-lyric-word.is-past {
-  --wp: 100%;
+  color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
+  background-image: none;
+  filter: none;
   transform: translate3d(0, 0, 0);
 }
 

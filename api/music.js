@@ -1695,7 +1695,38 @@ function parseLrcLibLyricsFile(yamlText) {
             : Math.min(line.endMs || fallbackEnd, word.startMs + Math.max(280, (word.text || "").length * 85));
         }
       }
-      const lastWordEnd = line.words[line.words.length - 1].endMs;
+      // Split any multi-word YAML token into single-word slices so every word highlights one at a time
+      const expandedWords = [];
+      for (const word of line.words) {
+        const rawText = String(word.text || "");
+        const trimmed = rawText.trim();
+        if (!trimmed) continue;
+        const parts = trimmed.split(/\s+/).filter(Boolean);
+        if (parts.length <= 1) {
+          expandedWords.push(word);
+          continue;
+        }
+        const hadTrailingSpace = /\s$/.test(rawText);
+        const wStart = Number(word.startMs) || line.timeMs;
+        const wEnd = Math.max(wStart + parts.length * 45, Number(word.endMs) || wStart + parts.length * 160);
+        const span = Math.max(parts.length * 45, wEnd - wStart);
+        const totalChars = parts.reduce((acc, p) => acc + p.length, 0) || 1;
+        let cur = wStart;
+        parts.forEach((tok, idx) => {
+          const isLast = idx === parts.length - 1;
+          const minRemaining = (parts.length - 1 - idx) * 45;
+          const dur = isLast ? Math.max(45, wEnd - cur) : Math.max(45, Math.round((tok.length / totalChars) * span));
+          const end = isLast ? Math.max(cur + 45, wEnd) : Math.max(cur + 45, Math.min(wEnd - minRemaining, cur + dur));
+          expandedWords.push({
+            text: !isLast || hadTrailingSpace ? `${tok} ` : tok,
+            startMs: cur,
+            endMs: end,
+          });
+          cur = end;
+        });
+      }
+      line.words = expandedWords;
+      const lastWordEnd = line.words[line.words.length - 1]?.endMs || line.timeMs + 350;
       if (!line._explicitEnd) {
         line.endMs = Math.max(line.timeMs + 350, lastWordEnd);
       } else if (nextLine && line.endMs >= nextLine.timeMs - 300 && lastWordEnd + 1600 < nextLine.timeMs) {
@@ -1710,6 +1741,7 @@ function parseLrcLibLyricsFile(yamlText) {
         line.endMs = fallbackEnd;
       }
     }
+    line.hasExplicitEnd = Boolean(line._explicitEnd);
     delete line._explicitEnd;
   }
   return lines;
@@ -1820,6 +1852,7 @@ function parseSyncedLrcText(lrcText) {
         cur.endMs = cur.timeMs + 4500;
       }
     }
+    cur.hasExplicitEnd = Boolean(cur._explicitEnd);
     delete cur._explicitEnd;
   }
   return out;
@@ -1948,7 +1981,11 @@ function scoreLrcLibCandidate(cand, opts) {
   const candDur = Math.round(Number(cand.duration) || 0);
   const tgtDur = Math.round(Number(targetDuration) || 0);
   const lf = String(cand.lyricsfile || "");
-  const hasSynced = Boolean(lf.trim() || String(cand.syncedLyrics || "").trim());
+  const hasYamlWords = /words:\s*\r?\n\s+-\s+text:/i.test(lf);
+  const hasYamlLines = /\r?\n-\s+text:\s+/i.test(lf) || /^-\s+text:/m.test(lf);
+  const syncedText = String(cand.syncedLyrics || "").trim();
+  const hasInlineWordTags = /<\d{1,3}:\d{2}(?:\.\d{1,3})?>/.test(syncedText);
+  const hasSynced = Boolean(hasYamlLines || syncedText);
 
   if (tgtDur > 0 && candDur > 0) {
     const diff = Math.abs(candDur - tgtDur);
@@ -1970,7 +2007,7 @@ function scoreLrcLibCandidate(cand, opts) {
       const reqAlbToks = new Set(normalizeTokens(stripAlbumNoise(album || "")).filter((t) => t.length >= 4));
       const candAlbToks = normalizeTokens(stripAlbumNoise(cand.albumName || ""));
       if (candAlbToks.some((t) => reqAlbToks.has(t))) score += 16;
-      else score -= 12;
+      else score -= 6;
     }
   }
 
@@ -1978,9 +2015,9 @@ function scoreLrcLibCandidate(cand, opts) {
   if (!langFit.ok) return -1;
   score += langFit.bonus;
 
-  if (lf.includes("words:")) score += 22;
-  else if (lf) score += 14;
-  else if (cand.syncedLyrics) score += 10;
+  if (hasYamlWords || hasInlineWordTags) score += 68;
+  else if (hasYamlLines) score += 18;
+  else if (syncedText) score += 14;
 
   return score;
 }
@@ -2072,7 +2109,7 @@ async function handleLyrics(title, artist, album = "", duration = 0, videoId = "
   if (requestedId > 0) {
     tasks.push({
       kind: "explicitId",
-      promise: fetchJson(`https://lrclib.net/api/get/${requestedId}`, { headers }, 4500),
+      promise: fetchJson(`https://lrclib.net/api/get/${requestedId}`, { headers }, 6000),
     });
   }
   if (baseTitle && primaryArtist) {
@@ -2081,22 +2118,22 @@ async function handleLyrics(title, artist, album = "", duration = 0, videoId = "
     getUrl.searchParams.set("track_name", baseTitle);
     if (ctx.albumHint) getUrl.searchParams.set("album_name", ctx.albumHint);
     if (targetDur > 0) getUrl.searchParams.set("duration", String(targetDur));
-    tasks.push({ kind: "get", promise: fetchJson(getUrl.toString(), { headers }, 4500) });
+    tasks.push({ kind: "get", promise: fetchJson(getUrl.toString(), { headers }, 6000) });
 
     const su = new URL("https://lrclib.net/api/search");
     su.searchParams.set("track_name", baseTitle);
     su.searchParams.set("artist_name", primaryArtist);
-    tasks.push({ kind: "search", promise: fetchJson(su.toString(), { headers }, 4500) });
+    tasks.push({ kind: "search", promise: fetchJson(su.toString(), { headers }, 6000) });
   }
   if (baseTitle) {
     const qUrl = new URL("https://lrclib.net/api/search");
     qUrl.searchParams.set("q", `${primaryArtist} ${baseTitle}`.trim());
-    tasks.push({ kind: "search", promise: fetchJson(qUrl.toString(), { headers }, 4500) });
+    tasks.push({ kind: "search", promise: fetchJson(qUrl.toString(), { headers }, 6000) });
 
     if (ctx.cleanAlbum && ctx.cleanAlbum.toLowerCase() !== baseTitle.toLowerCase()) {
       const albUrl = new URL("https://lrclib.net/api/search");
       albUrl.searchParams.set("q", `${baseTitle} ${ctx.cleanAlbum}`.trim());
-      tasks.push({ kind: "search", promise: fetchJson(albUrl.toString(), { headers }, 4500) });
+      tasks.push({ kind: "search", promise: fetchJson(albUrl.toString(), { headers }, 6000) });
     }
   }
 

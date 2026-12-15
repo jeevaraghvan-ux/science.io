@@ -15785,7 +15785,7 @@ class SkienceOfflineVault {
       if (!res.ok) return null;
       const data = await res.json();
       if (data && data.found && (data.lines?.length || data.plain || data.instrumental)) {
-        data.lyricsVersion = 3;
+        data.lyricsVersion = 4;
         return data;
       }
     } catch (_) {}
@@ -18624,15 +18624,15 @@ class SkienceMusicPlayer {
         const prevBase = Number.isFinite(this._ytClockAnchor.baseMs)
           ? this._ytClockAnchor.baseMs
           : this._ytClockAnchor.rawSec * 1000;
-        const predictedMs = prevBase + Math.min(180, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
+        const predictedMs = prevBase + Math.min(290, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
         const drift = measuredMs - predictedMs;
         // Pull swiftly to actual YouTube timestamp while ignoring sub-frame (<22ms) jitter
-        const nextBase = Math.abs(drift) > 220
+        const nextBase = Math.abs(drift) > 260
           ? measuredMs
           : (drift < 0 && drift > -22 ? predictedMs : predictedMs + drift * 0.85);
         this._ytClockAnchor = { trKey, rawSec, wallMs: nowPerf, baseMs: Math.max(0, nextBase) };
       }
-      const elapsedSinceTick = Math.min(180, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
+      const elapsedSinceTick = Math.min(290, Math.max(0, nowPerf - this._ytClockAnchor.wallMs));
       const baseMs = Number.isFinite(this._ytClockAnchor.baseMs)
         ? this._ytClockAnchor.baseMs
         : measuredMs;
@@ -18970,7 +18970,7 @@ class SkienceMusicPlayer {
     if (!forceRefresh && lrclibId <= 0) {
       if (offlineMeta?.lyrics && (offlineMeta.lyrics.lines?.length || offlineMeta.lyrics.plain || offlineMeta.lyrics.instrumental)) {
         this.renderLyricsView({ ...offlineMeta.lyrics, fromOfflineVault: true }, key);
-        if (offlineMeta.lyrics.lyricsVersion === 3 || navigator.onLine === false) return;
+        if (offlineMeta.lyrics.lyricsVersion === 4 || navigator.onLine === false) return;
         const upgraded = await this.offlineVault.fetchTrackLyricsJson(track, reqOpts);
         if (upgraded && upgraded.found && this._lyricsTrackKey === key) {
           this._lyricsCache.set(key, upgraded);
@@ -18980,7 +18980,7 @@ class SkienceMusicPlayer {
         return;
       }
 
-      if (this._lyricsCache.has(key) && this._lyricsCache.get(key)?.lyricsVersion === 3) {
+      if (this._lyricsCache.has(key) && this._lyricsCache.get(key)?.lyricsVersion === 4) {
         this.renderLyricsView(this._lyricsCache.get(key), key);
         return;
       }
@@ -19008,7 +19008,7 @@ class SkienceMusicPlayer {
     if (result.found) {
       if (lrclibId > 0) result.fromExplicitUserPick = true;
       this._lyricsCache.set(key, result);
-      if (offlineMeta && (!offlineMeta.lyrics || forceRefresh || lrclibId > 0 || offlineMeta.lyrics.lyricsVersion !== 3)) {
+      if (offlineMeta && (!offlineMeta.lyrics || forceRefresh || lrclibId > 0 || offlineMeta.lyrics.lyricsVersion !== 4)) {
         this.offlineVault.updateTrackLyrics(offlineMeta.id || track, result).catch(() => {});
       }
     }
@@ -19024,26 +19024,40 @@ class SkienceMusicPlayer {
 
   synthesizeLineWords(line, effectiveEndMs) {
     const startMs = Number(line.timeMs) || 0;
-    const endMs = Math.max(startMs + 280, Number(effectiveEndMs) || startMs + 2600);
-    const tokens = String(line.text || "").trim().split(/\s+/).filter(Boolean);
+    const rawEndMs = Math.max(startMs + 280, Number(effectiveEndMs) || startMs + 2400);
+    const cleanText = String(line.text || "").trim();
+    const tokens = cleanText.split(/\s+/).filter(Boolean);
     if (!tokens.length) return [];
-    const spanMs = Math.max(240, endMs - startMs);
+
+    const totalLetters = cleanText.replace(/[^a-z0-9\u00C0-\u024F\u0900-\u0D7F]/gi, "").length || cleanText.length;
+    const rawSpan = Math.max(240, rawEndMs - startMs);
+    // Keep line-synced word sweep locked to natural singing cadence instead of dragging across silent tails
+    const maxVocalSpan = Math.max(1350, tokens.length * 460 + 680, totalLetters * 92 + 600);
+    let sweepEndMs = !line.hasExplicitEnd && rawSpan > maxVocalSpan + 420
+      ? startMs + maxVocalSpan
+      : rawEndMs;
+    if (sweepEndMs - startMs > 450 && !line.hasExplicitEnd && sweepEndMs === rawEndMs) {
+      sweepEndMs = Math.max(startMs + 280, sweepEndMs - 55);
+    }
+
+    const spanMs = Math.max(220, sweepEndMs - startMs);
     const weights = tokens.map((tok) => {
       const letters = tok.replace(/[^a-z0-9\u00C0-\u024F\u0900-\u0D7F]/gi, "").length || tok.length;
-      const pauseBoost = /[,.;:!?)]$/.test(tok) ? 1.6 : 0;
-      return Math.max(1.2, letters * 0.85 + pauseBoost);
+      const vowelGroups = (tok.match(/[aeiouy\u00C0-\u024F]+/gi) || []).length;
+      const pauseBoost = /[,.;:!?)]$/.test(tok) ? 1.35 : 0;
+      return Math.max(1.25, letters * 0.65 + vowelGroups * 0.95 + pauseBoost);
     });
     const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
     let cursor = startMs;
     return tokens.map((tok, i) => {
       const wDur = (weights[i] / totalWeight) * spanMs;
       const wStart = Math.round(cursor);
-      const wEnd = i === tokens.length - 1 ? endMs : Math.round(cursor + wDur);
+      const wEnd = i === tokens.length - 1 ? Math.round(sweepEndMs) : Math.round(cursor + wDur);
       cursor += wDur;
       return {
         text: tok,
         startMs: wStart,
-        endMs: Math.max(wStart + 50, wEnd)
+        endMs: Math.max(wStart + 55, wEnd)
       };
     });
   }
@@ -19144,8 +19158,8 @@ class SkienceMusicPlayer {
         lineEl.className = "music-lyric-line";
         lineEl.dataset.lyricIdx = String(idx);
 
-        // Only run word-by-word sweep when true word timestamps exist; line-synced lines illuminate crisp full white instantaneously with zero lag
-        const sourceWords = hasRealWords ? line.words : [];
+        // Highlight word-by-word on every synced line: use true word timestamps when present, or natural vocal-paced synthesis otherwise
+        const sourceWords = hasRealWords ? line.words : this.synthesizeLineWords(line, effEndMs);
 
         const wordObjs = [];
         if (sourceWords.length > 0) {
@@ -19427,7 +19441,7 @@ class SkienceMusicPlayer {
             w._state = 0;
             w._lastWp = 0;
             w.el.classList.remove("is-active", "is-past");
-            w.el.style.setProperty("--wp", "0%");
+            w.el.style.removeProperty("--wp");
           }
         }
       }
@@ -19435,7 +19449,7 @@ class SkienceMusicPlayer {
   }
 
   async syncMissingOfflineLyrics(triggerBtn) {
-    const tracks = this.offlineVault.listTracks().filter((t) => t.title && (!t.lyrics || t.lyrics.lyricsVersion !== 3));
+    const tracks = this.offlineVault.listTracks().filter((t) => t.title && (!t.lyrics || t.lyrics.lyricsVersion !== 4));
     if (!tracks.length) {
       this._lastOfflineStatus = "All offline songs already have synced lyrics cached.";
       this.renderDownloads();
