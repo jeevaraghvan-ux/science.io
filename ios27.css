@@ -4654,6 +4654,19 @@ body[data-active-tab="calc"] .ambient-fluid-canvas-wrap,
   color: #ffffff;
 }
 
+.music-repeat-track-btn.active {
+  color: #67e8f9;
+  border-color: rgba(34, 211, 238, 0.62);
+  background: rgba(34, 211, 238, 0.16);
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.14);
+}
+
+@media (hover: none), (max-width: 640px) {
+  .music-track-row .music-track-actions {
+    opacity: 1;
+  }
+}
+
 .music-like-btn.saved {
   color: #f472b6;
   border-color: rgba(244, 114, 182, 0.45);

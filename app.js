@@ -16116,6 +16116,7 @@ class SkienceMusicPlayer {
     this.isPlaying = false;
     this.isShuffle = false;
     this.repeatMode = "off"; // 'off' | 'all' | 'one'
+    this.repeatTrackKey = "";
     this.volume = 0.85;
     this.isMuted = false;
     this.queue = [];
@@ -16426,6 +16427,7 @@ class SkienceMusicPlayer {
       currentTrack: this.currentTrack,
       volume: this.volume,
       repeatMode: this.repeatMode,
+      repeatTrackKey: this.repeatTrackKey,
       isShuffle: this.isShuffle
     };
     try {
@@ -16460,6 +16462,10 @@ class SkienceMusicPlayer {
           rBtn.classList.toggle("active", this.repeatMode !== "off");
           rBtn.title = `Repeat: ${this.repeatMode}`;
         }
+      }
+      if (typeof raw.repeatTrackKey === "string") {
+        this.repeatTrackKey = raw.repeatTrackKey;
+        this.updateRepeatTrackButtons();
       }
       if (typeof raw.isShuffle === "boolean") {
         this.isShuffle = raw.isShuffle;
@@ -16581,6 +16587,32 @@ class SkienceMusicPlayer {
   isSavedTrack(track) {
     if (!track) return false;
     return this.library.saved.some((t) => String(t.id) === String(track.id));
+  }
+
+  getRepeatTrackKey(track) {
+    return this.getTrackDedupKey(track) || String(track?.id || "");
+  }
+
+  updateRepeatTrackButtons() {
+    document.querySelectorAll("#music-player-section .music-repeat-track-btn").forEach((btn) => {
+      const active = Boolean(this.repeatTrackKey && btn.dataset.repeatTrackKey === this.repeatTrackKey);
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.title = active ? "Stop repeating this song" : "Repeat this song infinitely";
+      btn.setAttribute("aria-label", btn.title);
+    });
+  }
+
+  toggleRepeatTrack(track, list, idx) {
+    const key = this.getRepeatTrackKey(track);
+    if (!key) return;
+    const isTurningOn = this.repeatTrackKey !== key;
+    this.repeatTrackKey = isTurningOn ? key : "";
+    this.saveSession();
+    this.updateRepeatTrackButtons();
+    if (isTurningOn && this.getRepeatTrackKey(this.currentTrack) !== key) {
+      this.playFromList(list, idx);
+    }
   }
 
   toggleSaveTrack(track) {
@@ -17104,6 +17136,8 @@ class SkienceMusicPlayer {
     row.dataset.trackArtist = track.artist || "";
     const isCachedOffline = this.offlineVault.has(track);
     const canDownloadOffline = track.source !== "local";
+    const repeatTrackKey = this.getRepeatTrackKey(track);
+    const isRepeatingTrack = Boolean(repeatTrackKey && repeatTrackKey === this.repeatTrackKey);
     row.innerHTML = `
       <img class="music-track-thumb" src="${escapeHtml(track.cover)}" alt="" loading="lazy" onerror="this.style.opacity='0'" />
       <div class="music-track-info">
@@ -17116,6 +17150,7 @@ class SkienceMusicPlayer {
       </div>
       <div class="music-track-actions">
         ${canDownloadOffline ? `<button type="button" class="music-row-icon-btn music-dl-btn ${isCachedOffline ? "cached" : ""}" title="${isCachedOffline ? "Saved offline (click to remove)" : "Save for offline playback"}">${isCachedOffline ? "✓" : "↓"}</button>` : ""}
+        <button type="button" class="music-row-icon-btn music-repeat-track-btn ${isRepeatingTrack ? "active" : ""}" data-repeat-track-key="${escapeHtml(repeatTrackKey)}" aria-label="${isRepeatingTrack ? "Stop repeating this song" : "Repeat this song infinitely"}" aria-pressed="${isRepeatingTrack}" title="${isRepeatingTrack ? "Stop repeating this song" : "Repeat this song infinitely"}"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 5.5V2.8L11 5.3"/><path d="M2.5 7V6a2 2 0 0 1 2-2h8.2M2.5 10.5v2.7L5 10.7"/><path d="M13.5 9v1a2 2 0 0 1-2 2H3.3"/></svg></button>
         <button type="button" class="music-row-icon-btn music-like-btn ${this.isSavedTrack(track) ? "saved" : ""}" title="Like song">${this.isSavedTrack(track) ? "♥" : "♡"}</button>
         <button type="button" class="music-row-icon-btn music-q-btn" title="Add to Up Next queue">+Q</button>
         <button type="button" class="music-row-icon-btn music-pl-btn" title="Add to playlist">+</button>
@@ -17153,6 +17188,10 @@ class SkienceMusicPlayer {
       } finally {
         dlBtn.disabled = false;
       }
+    });
+    row.querySelector(".music-repeat-track-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleRepeatTrack(track, list, idx);
     });
     row.querySelector(".music-like-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -18202,6 +18241,10 @@ class SkienceMusicPlayer {
     this.queueIndex = idx;
     const track = this.queue[idx];
     this.currentTrack = track;
+    if (this.repeatTrackKey && this.getRepeatTrackKey(track) !== this.repeatTrackKey) {
+      this.repeatTrackKey = "";
+      this.updateRepeatTrackButtons();
+    }
     this.isPlaying = false;
     this.isBuffering = false;
     this.mode = "idle";
@@ -18561,7 +18604,8 @@ class SkienceMusicPlayer {
   }
 
   handleTrackEnded() {
-    if (this.repeatMode === "one") {
+    const repeatThisTrack = this.repeatTrackKey && this.getRepeatTrackKey(this.currentTrack) === this.repeatTrackKey;
+    if (repeatThisTrack || this.repeatMode === "one") {
       this.seekTo(0);
       if (this.mode === "audio") this.audio.play().catch(() => {});
       else if (this.ytPlayer) this.ytPlayer.playVideo();

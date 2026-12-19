@@ -195,22 +195,71 @@ async function sendEmail({ email, name, subject, html }) {
   }
 }
 
+function escapeEmailHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
+}
+
+function authEmailShell({ preheader, eyebrow, title, body, footer }) {
+  return `
+    <!doctype html>
+    <html lang="en">
+      <body style="margin:0;padding:0;background:#070b16;color:#f4f7ff;font-family:Arial,Helvetica,sans-serif;">
+        <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeEmailHtml(preheader)}</div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#070b16;padding:28px 12px;">
+          <tr><td align="center">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background:#0d1424;border:1px solid #202b43;border-radius:20px;overflow:hidden;">
+              <tr><td style="padding:24px 30px 18px;background:#101a2e;border-bottom:1px solid #263653;">
+                <div style="font-size:11px;font-weight:800;letter-spacing:2.2px;color:#67e8f9;">SKIENCE <span style="color:#697b9b;">//</span> SECURE LAB NETWORK</div>
+                <div style="margin-top:15px;height:3px;width:100%;background:#172640;"><div style="height:3px;width:36%;background:#22d3ee;"></div></div>
+              </td></tr>
+              <tr><td style="padding:32px 30px 12px;">
+                <div style="display:inline-block;padding:7px 10px;border:1px solid #29415e;border-radius:999px;color:#a5f3fc;font-size:10px;font-weight:800;letter-spacing:1.5px;">${escapeEmailHtml(eyebrow)}</div>
+                <h1 style="margin:18px 0 10px;color:#ffffff;font-size:28px;line-height:1.2;letter-spacing:-.5px;">${escapeEmailHtml(title)}</h1>
+                ${body}
+              </td></tr>
+              <tr><td style="padding:18px 30px 26px;">
+                <div style="height:1px;background:#202b43;margin-bottom:16px;"></div>
+                <p style="margin:0;color:#8795ad;font-size:12px;line-height:1.7;">${footer}</p>
+                <p style="margin:18px 0 0;color:#64748b;font-size:10px;letter-spacing:1.3px;">SKIENCE.IO · KEEP EXPLORING</p>
+              </td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </body>
+    </html>
+  `;
+}
+
 async function sendVerificationCodeEmail(email, name, code) {
-  const safeName = String(name || "there").replace(/[<>&]/g, "");
+  const safeName = escapeEmailHtml(name || "there");
   const siteUrl = "https://skienceisthebest.vercel.app";
-  const brandLink = `<a href="${siteUrl}" style="color:#60a5fa; text-decoration:underline;">skience.io</a>`;
-  const html = `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
-          <h2 style="margin:0 0 8px; color:#ffffff;">Verify your email for ${brandLink}</h2>
-          <p style="margin:0 0 18px; color:#a1a1aa; font-size:14px;">Hi ${safeName}, enter this 6-digit code on <a href="${siteUrl}" style="color:#93c5fd;">${siteUrl}</a> to verify your email and unlock playlists &amp; imports:</p>
-          <div style="font-size:32px; font-weight:800; letter-spacing:8px; text-align:center; padding:16px; background:#14151c; border:1px solid rgba(255,255,255,0.14); border-radius:12px; color:#60a5fa;">${code}</div>
-          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">This code expires in 10 minutes.</p>
-        </div>
-      `;
+  const digits = String(code).split("").map((digit) => `<td align="center" style="width:44px;height:54px;background:#111d31;border:1px solid #2a4765;border-radius:10px;color:#e6fbff;font-size:28px;font-weight:800;letter-spacing:0;">${escapeEmailHtml(digit)}</td>`).join('<td style="width:7px;"></td>');
+  const body = `
+    <p style="margin:0 0 22px;color:#b8c4d9;font-size:15px;line-height:1.7;">Hi ${safeName} — run this clearance check to activate your Skience account and unlock your playlists.</p>
+    <div style="padding:18px;background:#09101d;border:1px solid #263653;border-radius:16px;text-align:center;">
+      <div style="margin-bottom:13px;color:#8192ad;font-size:10px;font-weight:800;letter-spacing:1.8px;">YOUR ONE-TIME ACCESS CODE</div>
+      <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0"><tr>${digits}</tr></table>
+      <p style="margin:14px 0 0;color:#8292aa;font-size:12px;">Code expires in <strong style="color:#cbd5e1;">10 minutes</strong>.</p>
+    </div>
+    <p style="margin:20px 0 0;color:#aab7ca;font-size:13px;line-height:1.7;">Enter the code in the Skience sign-in window. <a href="${siteUrl}" style="color:#67e8f9;font-weight:700;text-decoration:none;">Open Skience&nbsp;↗</a></p>
+  `;
+  const html = authEmailShell({
+    preheader: "Your Skience access code is ready. It expires in 10 minutes.",
+    eyebrow: "CLEARANCE CHECK",
+    title: "One quick scan, then you’re in.",
+    body,
+    footer: "If you didn’t start this sign-up, you can ignore this message. No account changes will happen unless the code is entered.",
+  });
   await sendEmail({
     email,
     name,
-    subject: `Verify your email for skience.io — code ${code}`,
+    subject: "Your Skience verification code is ready",
     html,
   });
 }
@@ -228,27 +277,28 @@ function getResetBaseUrl(req) {
 }
 
 async function sendPasswordResetEmail(email, name, resetUrl) {
-  const safeName = String(name || "there").replace(/[<>&]/g, "");
-  const htmlHref = String(resetUrl || "")
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;");
-  const brandLink = `<a href="https://skienceisthebest.vercel.app" style="color:#60a5fa; text-decoration:underline;">skience.io</a>`;
-  const html = `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#09090d; color:#f4f4f5; padding:28px; border-radius:14px; max-width:460px; margin:0 auto;">
-          <h2 style="margin:0 0 8px; color:#ffffff;">Reset your password for ${brandLink}</h2>
-          <p style="margin:0 0 20px; color:#a1a1aa; font-size:14px;">Hi ${safeName}, click the button below to choose a new password for your account:</p>
-          <div style="text-align:center; margin:20px 0;">
-            <a href="${htmlHref}" style="display:inline-block; background:#3b82f6; color:#ffffff; text-decoration:none; font-weight:700; font-size:15px; padding:12px 24px; border-radius:10px;">Reset Password</a>
-          </div>
-          <p style="margin:16px 0 0; color:#71717a; font-size:12px;">Or open this link: <a href="${htmlHref}" style="color:#93c5fd; word-break:break-all;">${htmlHref}</a></p>
-          <p style="margin:12px 0 0; color:#71717a; font-size:12px;">This link expires in 15 minutes and works only once. If you didn't request this, you can safely ignore this email.</p>
-        </div>
-      `;
+  const safeName = escapeEmailHtml(name || "there");
+  const htmlHref = escapeEmailHtml(resetUrl || "");
+  const body = `
+    <p style="margin:0 0 22px;color:#b8c4d9;font-size:15px;line-height:1.7;">Hi ${safeName} — a password reset was requested for your Skience account. Use the secure link below to set a new password.</p>
+    <div style="padding:20px;background:#09101d;border:1px solid #263653;border-radius:16px;text-align:center;">
+      <div style="margin-bottom:16px;color:#8192ad;font-size:10px;font-weight:800;letter-spacing:1.8px;">ACCOUNT RECOVERY · SINGLE USE</div>
+      <a href="${htmlHref}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#22d3ee;color:#06111c;text-decoration:none;font-size:14px;font-weight:800;letter-spacing:.5px;">RESET LAB ACCESS&nbsp; ↗</a>
+      <p style="margin:15px 0 0;color:#8292aa;font-size:12px;">Link expires in <strong style="color:#cbd5e1;">15 minutes</strong> and works once.</p>
+    </div>
+    <p style="margin:20px 0 0;color:#8292aa;font-size:12px;line-height:1.7;">Button not opening? Copy this secure link into your browser:<br><a href="${htmlHref}" style="color:#67e8f9;word-break:break-all;">${htmlHref}</a></p>
+  `;
+  const html = authEmailShell({
+    preheader: "A secure, single-use link to reset your Skience password.",
+    eyebrow: "ACCOUNT RECOVERY",
+    title: "Let’s get you back in.",
+    body,
+    footer: "If you didn’t request a reset, ignore this message. Your password stays the same, and the recovery link will expire automatically.",
+  });
   await sendEmail({
     email,
     name,
-    subject: "Reset your password for skience.io",
+    subject: "Secure link to reset your Skience password",
     html,
   });
 }
