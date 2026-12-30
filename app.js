@@ -16159,6 +16159,35 @@ class SkienceMusicPlayer {
     this.sessionKey = "skience_music_session_v1";
     this.browseCacheKey = "skience_music_browse_cache_v1";
     this.albumCacheKey = "skience_music_album_cache_v1";
+    this.fxStorageKey = "skience_music_fx_v1";
+    this.statsStorageKey = "skience_music_stats_v1";
+    this.fxOpen = false;
+    this.deckOpen = false;
+    this.fxState = this.loadFxState();
+    this.stats = this.loadListeningStats();
+    this._auraColors = { c1: [59, 130, 246], c2: [139, 92, 246] };
+    this._lastAuraCover = "";
+    this._audioCtx = null;
+    this._audioSourceNode = null;
+    this._audioAnalyser = null;
+    this._bassFilter = null;
+    this._midFilter = null;
+    this._trebleFilter = null;
+    this._dryGain = null;
+    this._wetGain = null;
+    this._convolverNode = null;
+    this._pannerNode = null;
+    this._audioGraphReady = false;
+    this._audioCorsSafe = false;
+    this._vizRaf = null;
+    this._vizBins = new Float32Array(48);
+    this._vizPhase = 0;
+    this._orbitTimer = null;
+    this._orbitPhase = 0;
+    this._statsLastTickMs = 0;
+    this._statsPlayRecordedKey = "";
+    this._posterTheme = "aura";
+    this._statsResetArmedUntil = 0;
     this.offlineVault = new SkienceOfflineVault();
     this.library = this.loadLibrary();
   }
@@ -16242,6 +16271,7 @@ class SkienceMusicPlayer {
     this.setGreeting();
     this.bindEvents();
     this.bindAudioEvents();
+    this.initUpgradedMusicFeatures();
     this.syncNetworkUi();
     window.addEventListener("online", () => {
       this.syncNetworkUi();
@@ -17029,13 +17059,15 @@ class SkienceMusicPlayer {
     if (viewName !== "detail") {
       this._openPlaylistId = "";
     }
-    const views = ["home", "search", "detail", "library", "downloads"];
+    const views = ["home", "search", "detail", "library", "downloads", "stats"];
     views.forEach((v) => {
       document.getElementById(`music-${v}-view`)?.classList.toggle("hidden", v !== viewName);
     });
     document.getElementById("music-nav-home")?.classList.toggle("active", viewName === "home");
     document.getElementById("music-nav-library")?.classList.toggle("active", viewName === "library");
     document.getElementById("music-nav-downloads")?.classList.toggle("active", viewName === "downloads");
+    document.getElementById("music-nav-stats")?.classList.toggle("active", viewName === "stats");
+    if (viewName === "stats") this.renderStatsDashboard();
     const backBtn = document.getElementById("music-btn-back");
     if (backBtn) backBtn.disabled = this.viewStack.length === 0;
     const vp = document.getElementById("music-main-viewport");
@@ -17138,6 +17170,7 @@ class SkienceMusicPlayer {
     const canDownloadOffline = track.source !== "local";
     const repeatTrackKey = this.getRepeatTrackKey(track);
     const isRepeatingTrack = Boolean(repeatTrackKey && repeatTrackKey === this.repeatTrackKey);
+    const playCount = this.getTrackPlayCount(track);
     row.innerHTML = `
       <img class="music-track-thumb" src="${escapeHtml(track.cover)}" alt="" loading="lazy" onerror="this.style.opacity='0'" />
       <div class="music-track-info">
@@ -17145,6 +17178,7 @@ class SkienceMusicPlayer {
           <span class="music-track-title">${escapeHtml(track.title)}</span>
           ${track.explicit ? `<span class="music-explicit-tag">E</span>` : ""}
           ${track.streamType === "mp3" ? `<span class="music-mp3-badge">MP3</span>` : ""}
+          ${playCount >= 2 ? `<span class="music-playcount-chip" title="Played ${playCount} times">×${playCount}</span>` : ""}
         </div>
         <div class="music-track-artist">${escapeHtml(track.artist)}</div>
       </div>
@@ -18244,6 +18278,8 @@ class SkienceMusicPlayer {
     if (this.repeatTrackKey && this.getRepeatTrackKey(track) !== this.repeatTrackKey) {
       this.repeatTrackKey = "";
       this.updateRepeatTrackButtons();
+    this._statsPlayRecordedKey = "";
+    this._statsLastTickMs = 0;
     }
     this.isPlaying = false;
     this.isBuffering = false;
@@ -18735,7 +18771,15 @@ class SkienceMusicPlayer {
       if (curEl) curEl.textContent = this.formatDuration(cur);
       if (durEl) durEl.textContent = this.formatDuration(dur);
       if (slider && dur > 0) slider.value = String(Math.min(100, (cur / dur) * 100));
+      const deckCur = document.getElementById("music-deck-time-cur");
+      const deckDur = document.getElementById("music-deck-time-dur");
+      const deckSeek = document.getElementById("music-deck-seek");
+      if (deckCur) deckCur.textContent = this.formatDuration(cur);
+      if (deckDur) deckDur.textContent = this.formatDuration(dur);
+      if (deckSeek && dur > 0) deckSeek.value = String(Math.min(100, (cur / dur) * 100));
+      if (this.deckOpen) this.updateDeckLyricPeek(cur * 1000);
       if (this.isPlaying) {
+        this.tickListeningStats();
         this.app?.dynamicIsland?.syncMusic?.(this.currentTrack?.title, true);
       }
     }, 500);
@@ -18762,7 +18806,9 @@ class SkienceMusicPlayer {
     if (addPlBtn) addPlBtn.classList.remove("hidden");
     this.updateSaveBtn();
     this.updateLyricsHeader(track);
-    if (this.lyricsOpen) {
+    this.updateAlbumAura(track?.cover || "");
+    this.updateDeckUi(track);
+    if (this.lyricsOpen || this.deckOpen) {
       this.loadLyricsForTrack(track);
     }
 
@@ -18795,6 +18841,16 @@ class SkienceMusicPlayer {
   updatePlayButton() {
     document.getElementById("music-play-svg")?.classList.toggle("hidden", this.isPlaying);
     document.getElementById("music-pause-svg")?.classList.toggle("hidden", !this.isPlaying);
+    document.getElementById("music-deck-play-svg")?.classList.toggle("hidden", this.isPlaying);
+    document.getElementById("music-deck-pause-svg")?.classList.toggle("hidden", !this.isPlaying);
+    document.getElementById("music-deck-vinyl")?.classList.toggle("spinning", this.isPlaying);
+    if (this.isPlaying) {
+      this._statsLastTickMs = Date.now();
+      this.startVisualizerLoop();
+      this.applyPlaybackRateToActive();
+    } else {
+      this._statsLastTickMs = 0;
+    }
     this.app?.dynamicIsland?.syncMusic?.(this.currentTrack?.title, this.isPlaying);
     if (this.lyricsOpen) {
       if (this.isPlaying) {
@@ -19575,6 +19631,894 @@ class SkienceMusicPlayer {
     if (picker && !picker.classList.contains("hidden") && this._pickerTrack) {
       this.openPlaylistPicker(this._pickerTrack, { skipRefresh: true });
     }
+  }
+
+  // ========================================================================
+  // 1. DYNAMIC ALBUM-COLOR AURA & LIVE REACTIVE AUDIO VISUALIZER
+  // ========================================================================
+  updateAlbumAura(coverUrl) {
+    const shell = document.getElementById("music-app-shell");
+    if (!shell) return;
+    const key = String(coverUrl || "").trim();
+    if (this._lastAuraCover === key) return;
+    this._lastAuraCover = key;
+
+    const applyAura = (c1, c2) => {
+      this._auraColors = { c1, c2 };
+      shell.style.setProperty("--music-aura-1", `rgb(${c1[0]}, ${c1[1]}, ${c1[2]})`);
+      shell.style.setProperty("--music-aura-2", `rgb(${c2[0]}, ${c2[1]}, ${c2[2]})`);
+      shell.style.setProperty("--music-aura-rgb", `${c1[0]}, ${c1[1]}, ${c1[2]}`);
+      shell.style.setProperty("--music-aura2-rgb", `${c2[0]}, ${c2[1]}, ${c2[2]}`);
+    };
+
+    if (!key) {
+      applyAura([59, 130, 246], [139, 92, 246]);
+      return;
+    }
+
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (this._lastAuraCover !== key) return;
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = 20;
+        cv.height = 20;
+        const ctx = cv.getContext("2d");
+        ctx.drawImage(img, 0, 0, 20, 20);
+        const data = ctx.getImageData(0, 0, 20, 20).data;
+        let r1 = 0, g1 = 0, b1 = 0, n1 = 0;
+        let r2 = 0, g2 = 0, b2 = 0, n2 = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+          if (a < 180) continue;
+          const max = Math.max(r, g, b), min = Math.min(r, g, b);
+          const lum = (r + g + b) / 3;
+          const sat = max === 0 ? 0 : (max - min) / max;
+          if (lum < 28 || lum > 240) continue;
+          if (i < data.length / 2) {
+            const w = 0.5 + sat * 2;
+            r1 += r * w; g1 += g * w; b1 += b * w; n1 += w;
+          } else {
+            const w = 0.5 + sat * 2;
+            r2 += r * w; g2 += g * w; b2 += b * w; n2 += w;
+          }
+        }
+        const boost = (rgb, fallback) => {
+          if (!rgb) return fallback;
+          const max = Math.max(...rgb, 1);
+          const factor = max < 165 ? 165 / max : 1;
+          return rgb.map((v) => Math.max(30, Math.min(255, Math.round(v * factor))));
+        };
+        const c1 = n1 > 0 ? boost([r1 / n1, g1 / n1, b1 / n1], [59, 130, 246]) : [59, 130, 246];
+        const c2 = n2 > 0 ? boost([r2 / n2, g2 / n2, b2 / n2], [139, 92, 246]) : [139, 92, 246];
+        applyAura(c1, c2);
+      } catch (_) {
+        applyAura([59, 130, 246], [139, 92, 246]);
+      }
+    };
+    img.onerror = () => {
+      if (this._lastAuraCover === key) applyAura([59, 130, 246], [139, 92, 246]);
+    };
+    img.src = key;
+  }
+
+  isAudioSrcCorsSafe() {
+    const src = String(this.audio?.src || "");
+    if (!src) return false;
+    if (src.startsWith("blob:") || src.startsWith("data:")) return true;
+    try {
+      const u = new URL(src, window.location.origin);
+      return u.origin === window.location.origin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  ensureAudioFxGraph() {
+    if (this._audioGraphReady) return true;
+    // Only connect MediaElementAudioSourceNode for same-origin/blob/local audio so CORS streams are never muted
+    if (!this.isAudioSrcCorsSafe()) return false;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return false;
+    try {
+      const ctx = new AudioCtx();
+      const src = ctx.createMediaElementSource(this.audio);
+      const bass = ctx.createBiquadFilter();
+      bass.type = "lowshelf";
+      bass.frequency.value = 120;
+      const mid = ctx.createBiquadFilter();
+      mid.type = "peaking";
+      mid.frequency.value = 1000;
+      mid.Q.value = 1.0;
+      const treble = ctx.createBiquadFilter();
+      treble.type = "highshelf";
+      treble.frequency.value = 8000;
+
+      const dryGain = ctx.createGain();
+      const wetGain = ctx.createGain();
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.buildImpulseResponse(ctx, 2.2, 2.6);
+
+      const panner = typeof ctx.createStereoPanner === "function" ? ctx.createStereoPanner() : null;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.78;
+
+      src.connect(bass);
+      bass.connect(mid);
+      mid.connect(treble);
+      treble.connect(dryGain);
+      treble.connect(convolver);
+      convolver.connect(wetGain);
+
+      if (panner) {
+        dryGain.connect(panner);
+        wetGain.connect(panner);
+        panner.connect(analyser);
+      } else {
+        dryGain.connect(analyser);
+        wetGain.connect(analyser);
+      }
+      analyser.connect(ctx.destination);
+
+      this._audioCtx = ctx;
+      this._audioSourceNode = src;
+      this._bassFilter = bass;
+      this._midFilter = mid;
+      this._trebleFilter = treble;
+      this._dryGain = dryGain;
+      this._wetGain = wetGain;
+      this._convolverNode = convolver;
+      this._pannerNode = panner;
+      this._audioAnalyser = analyser;
+      this._audioGraphReady = true;
+      this._audioCorsSafe = true;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  buildImpulseResponse(ctx, durationSec = 2.2, decay = 2.5) {
+    const rate = ctx.sampleRate || 44100;
+    const len = Math.floor(rate * durationSec);
+    const buf = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const chData = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        chData[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return buf;
+  }
+
+  startVisualizerLoop() {
+    if (this._vizRaf) return;
+    const freqData = new Uint8Array(64);
+    const render = () => {
+      if (!this.isDrawerOpen && !this.deckOpen) {
+        this._vizRaf = null;
+        return;
+      }
+      const barCanvas = document.getElementById("music-viz-canvas");
+      const deckCanvas = this.deckOpen ? document.getElementById("music-deck-viz") : null;
+      const useRealFft = Boolean(this.isPlaying && this.mode === "audio" && this._audioAnalyser && this._audioGraphReady);
+
+      if (useRealFft) {
+        this._audioAnalyser.getByteFrequencyData(freqData);
+      }
+      if (this.isPlaying) {
+        this._vizPhase += 0.085;
+      }
+
+      const bins = this._vizBins;
+      const count = bins.length;
+      for (let i = 0; i < count; i++) {
+        let target = 0.04;
+        if (useRealFft) {
+          const idx = Math.min(freqData.length - 1, Math.floor((i / count) * 44));
+          target = Math.max(0.05, freqData[idx] / 255);
+        } else if (this.isPlaying) {
+          const t = this._vizPhase;
+          const bassWave = Math.sin(t * 2.3 + i * 0.16) * 0.32 + 0.38;
+          const midWave = Math.sin(t * 3.7 - i * 0.34) * 0.24 + 0.24;
+          const edgeFade = 1 - Math.abs(i / (count - 1) - 0.5) * 0.8;
+          target = Math.max(0.06, Math.min(0.95, (bassWave * 0.65 + midWave * 0.55) * edgeFade));
+        }
+        bins[i] += (target - bins[i]) * (this.isPlaying ? 0.24 : 0.12);
+      }
+
+      const { c1, c2 } = this._auraColors || { c1: [59, 130, 246], c2: [139, 92, 246] };
+
+      if (barCanvas) {
+        const ctx = barCanvas.getContext("2d");
+        const w = barCanvas.width, h = barCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+        const grad = ctx.createLinearGradient(0, 0, w, 0);
+        grad.addColorStop(0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.52)`);
+        grad.addColorStop(0.5, `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.62)`);
+        grad.addColorStop(1, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.52)`);
+        ctx.fillStyle = grad;
+        const barW = w / count;
+        for (let i = 0; i < count; i++) {
+          const amp = bins[i];
+          const bh = Math.max(2, amp * (h - 6));
+          const x = i * barW + 2;
+          const bw = Math.max(2, barW - 5);
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(x, h - bh, bw, bh, [4, 4, 0, 0]);
+          else ctx.rect(x, h - bh, bw, bh);
+          ctx.fill();
+        }
+      }
+
+      if (deckCanvas) {
+        const dctx = deckCanvas.getContext("2d");
+        const dw = deckCanvas.width, dh = deckCanvas.height;
+        const cx = dw / 2, cy = dh / 2;
+        const baseR = 148;
+        dctx.clearRect(0, 0, dw, dh);
+        const grad = dctx.createRadialGradient(cx, cy, baseR - 20, cx, cy, baseR + 58);
+        grad.addColorStop(0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.85)`);
+        grad.addColorStop(1, `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.25)`);
+        dctx.strokeStyle = grad;
+        dctx.lineWidth = 4;
+        dctx.lineCap = "round";
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 - Math.PI / 2;
+          const len = 6 + bins[i] * 48;
+          const x1 = cx + Math.cos(ang) * baseR;
+          const y1 = cy + Math.sin(ang) * baseR;
+          const x2 = cx + Math.cos(ang) * (baseR + len);
+          const y2 = cy + Math.sin(ang) * (baseR + len);
+          dctx.beginPath();
+          dctx.moveTo(x1, y1);
+          dctx.lineTo(x2, y2);
+          dctx.stroke();
+        }
+      }
+
+      if (!this.isPlaying && bins.every((v) => v < 0.055)) {
+        this._vizRaf = null;
+        return;
+      }
+      this._vizRaf = requestAnimationFrame(render);
+    };
+    this._vizRaf = requestAnimationFrame(render);
+  }
+
+  // ========================================================================
+  // 2. SOUND FX CONSOLE (PRESETS, 3-BAND EQ, REVERB, 8D ORBIT, SPEED)
+  // ========================================================================
+  getFxPresets() {
+    return {
+      normal:    { speed: 1.0,  bass: 0,  mid: 0,  treble: 0,  reverb: 0,  orbit8d: false },
+      bass:      { speed: 1.0,  bass: 9,  mid: -1, treble: 2,  reverb: 8,  orbit8d: false },
+      slowed:    { speed: 0.85, bass: 4,  mid: 0,  treble: -2, reverb: 62, orbit8d: false },
+      nightcore: { speed: 1.25, bass: 2,  mid: 1,  treble: 4,  reverb: 12, orbit8d: false },
+      lofi:      { speed: 0.92, bass: 5,  mid: -3, treble: -7, reverb: 38, orbit8d: false },
+      "8d":      { speed: 1.0,  bass: 3,  mid: 0,  treble: 2,  reverb: 28, orbit8d: true  }
+    };
+  }
+
+  loadFxState() {
+    const def = { preset: "normal", speed: 1.0, bass: 0, mid: 0, treble: 0, reverb: 0, orbit8d: false };
+    try {
+      const raw = JSON.parse(localStorage.getItem("skience_music_fx_v1") || "null");
+      if (raw && typeof raw === "object") return { ...def, ...raw };
+    } catch (_) {}
+    return def;
+  }
+
+  saveFxState() {
+    try {
+      localStorage.setItem(this.fxStorageKey, JSON.stringify(this.fxState));
+    } catch (_) {}
+  }
+
+  syncFxUi() {
+    const fx = this.fxState;
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = String(val); };
+    const txt = (id, str) => { const el = document.getElementById(id); if (el) el.textContent = str; };
+    set("music-fx-speed", fx.speed);
+    set("music-fx-bass", fx.bass);
+    set("music-fx-mid", fx.mid);
+    set("music-fx-treble", fx.treble);
+    set("music-fx-reverb", fx.reverb);
+    txt("music-fx-speed-val", `${Number(fx.speed).toFixed(2)}×`);
+    txt("music-fx-bass-val", `${fx.bass > 0 ? "+" : ""}${fx.bass} dB`);
+    txt("music-fx-mid-val", `${fx.mid > 0 ? "+" : ""}${fx.mid} dB`);
+    txt("music-fx-treble-val", `${fx.treble > 0 ? "+" : ""}${fx.treble} dB`);
+    txt("music-fx-reverb-val", `${fx.reverb}%`);
+    const chk = document.getElementById("music-fx-8d");
+    if (chk) chk.checked = Boolean(fx.orbit8d);
+    document.querySelectorAll("#music-fx-presets .music-fx-preset").forEach((b) => {
+      b.classList.toggle("active", b.dataset.fx === fx.preset);
+    });
+    const isFxActive = fx.preset !== "normal" || fx.speed !== 1 || fx.bass !== 0 || fx.mid !== 0 || fx.treble !== 0 || fx.reverb > 0 || fx.orbit8d;
+    document.getElementById("music-btn-fx")?.classList.toggle("active", this.fxOpen || isFxActive);
+  }
+
+  applyFxState() {
+    this.syncFxUi();
+    this.saveFxState();
+    this.applyPlaybackRateToActive();
+
+    if (this.mode === "audio" && this.isAudioSrcCorsSafe()) {
+      this.ensureAudioFxGraph();
+    }
+    if (this._audioGraphReady && this._audioCtx) {
+      if (this._audioCtx.state === "suspended" && this.isPlaying) {
+        this._audioCtx.resume().catch(() => {});
+      }
+      const now = this._audioCtx.currentTime;
+      const fx = this.fxState;
+      this._bassFilter.gain.setTargetAtTime(Number(fx.bass) || 0, now, 0.04);
+      this._midFilter.gain.setTargetAtTime(Number(fx.mid) || 0, now, 0.04);
+      this._trebleFilter.gain.setTargetAtTime(Number(fx.treble) || 0, now, 0.04);
+      const wet = Math.max(0, Math.min(0.85, (Number(fx.reverb) || 0) / 100 * 0.72));
+      this._wetGain.gain.setTargetAtTime(wet, now, 0.06);
+      this._dryGain.gain.setTargetAtTime(1 - wet * 0.38, now, 0.06);
+      this.sync8dOrbitLoop();
+    }
+  }
+
+  applyPlaybackRateToActive() {
+    const rate = Math.max(0.7, Math.min(1.45, Number(this.fxState?.speed) || 1));
+    try {
+      this.audio.playbackRate = rate;
+      const pitchDrop = this.fxState.preset === "slowed" || this.fxState.preset === "nightcore";
+      if ("preservesPitch" in this.audio) this.audio.preservesPitch = !pitchDrop;
+      if ("webkitPreservesPitch" in this.audio) this.audio.webkitPreservesPitch = !pitchDrop;
+    } catch (_) {}
+    if (this.mode === "youtube" && this.ytPlayer?.setPlaybackRate) {
+      try {
+        const supported = [0.5, 0.75, 1, 1.25, 1.5];
+        const closest = supported.reduce((a, b) => (Math.abs(b - rate) < Math.abs(a - rate) ? b : a), 1);
+        this.ytPlayer.setPlaybackRate(closest);
+      } catch (_) {}
+    }
+  }
+
+  sync8dOrbitLoop() {
+    if (this._orbitTimer) {
+      clearInterval(this._orbitTimer);
+      this._orbitTimer = null;
+    }
+    if (!this._pannerNode || !this._audioCtx) return;
+    if (!this.fxState.orbit8d) {
+      this._pannerNode.pan.setTargetAtTime(0, this._audioCtx.currentTime, 0.08);
+      return;
+    }
+    this._orbitTimer = setInterval(() => {
+      if (!this._pannerNode || !this._audioCtx || !this.fxState.orbit8d) return;
+      this._orbitPhase += 0.09;
+      this._pannerNode.pan.setTargetAtTime(Math.sin(this._orbitPhase) * 0.88, this._audioCtx.currentTime, 0.05);
+    }, 60);
+  }
+
+  // ========================================================================
+  // 3. FULL-SCREEN DECK / CAR MODE (VINYL + LIVE LYRIC PEEK)
+  // ========================================================================
+  updateDeckUi(track) {
+    const titleEl = document.getElementById("music-deck-title");
+    const artistEl = document.getElementById("music-deck-artist");
+    const artEl = document.getElementById("music-deck-art");
+    const fbEl = document.getElementById("music-deck-art-fallback");
+    if (!track) {
+      if (titleEl) titleEl.textContent = "Pick a song";
+      if (artistEl) artistEl.textContent = "";
+      if (artEl) { artEl.src = ""; artEl.style.opacity = "0"; }
+      if (fbEl) fbEl.style.opacity = "1";
+      return;
+    }
+    const cover = track.cover || "";
+    if (titleEl) titleEl.textContent = track.title || "Untitled";
+    if (artistEl) artistEl.textContent = track.artist || "";
+    if (artEl) {
+      artEl.style.opacity = cover ? "1" : "0";
+      if (artEl.src !== cover) artEl.src = cover;
+    }
+    if (fbEl) fbEl.style.opacity = cover ? "0" : "1";
+    this.updateDeckLyricPeek();
+  }
+
+  updateDeckLyricPeek(overrideMs = null) {
+    const curEl = document.getElementById("music-deck-lyric-cur");
+    const nextEl = document.getElementById("music-deck-lyric-next");
+    if (!curEl || !nextEl) return;
+    const lines = Array.isArray(this._lyricsData?.lines) ? this._lyricsData.lines : [];
+    if (!lines.length) {
+      curEl.textContent = this.currentTrack ? "♪" : "";
+      nextEl.textContent = "";
+      return;
+    }
+    const nowMs = (Number.isFinite(overrideMs) ? overrideMs : this.getSmoothLyricsTimeMs()) + (this._lyricsOffsetMs || 0);
+    let idx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (nowMs >= (Number(lines[i].timeMs) || 0)) idx = i;
+      else break;
+    }
+    curEl.textContent = idx >= 0 ? (lines[idx]?.text || "") : (lines[0]?.text || "");
+    nextEl.textContent = idx + 1 < lines.length ? (lines[idx + 1]?.text || "") : "";
+  }
+
+  openDeckMode() {
+    const overlay = document.getElementById("music-deck-overlay");
+    if (!overlay) return;
+    if (!this.isDrawerOpen) this.openDrawer();
+    this.deckOpen = true;
+    overlay.classList.remove("hidden");
+    document.getElementById("music-btn-deck")?.classList.add("active");
+    this.updateDeckUi(this.currentTrack);
+    document.getElementById("music-deck-vinyl")?.classList.toggle("spinning", this.isPlaying);
+    document.getElementById("music-deck-play-svg")?.classList.toggle("hidden", this.isPlaying);
+    document.getElementById("music-deck-pause-svg")?.classList.toggle("hidden", !this.isPlaying);
+    document.getElementById("music-deck-shuffle")?.classList.toggle("active", Boolean(this.isShuffle));
+    document.getElementById("music-deck-repeat")?.classList.toggle("active", this.repeatMode !== "off");
+    if (this.currentTrack && !this._lyricsData?.lines?.length) {
+      this.loadLyricsForTrack(this.currentTrack);
+    }
+    this.startVisualizerLoop();
+  }
+
+  closeDeckMode() {
+    this.deckOpen = false;
+    document.getElementById("music-deck-overlay")?.classList.add("hidden");
+    document.getElementById("music-btn-deck")?.classList.remove("active");
+  }
+
+  // ========================================================================
+  // 4. ONE-CLICK LYRIC POSTER GENERATOR (SHAREABLE CARDS)
+  // ========================================================================
+  openLyricPosterModal(customQuote = "") {
+    const modal = document.getElementById("music-poster-modal");
+    const textarea = document.getElementById("music-poster-text");
+    const status = document.getElementById("music-poster-status");
+    if (!modal || !textarea) return;
+
+    let initialQuote = String(customQuote || "").trim();
+    if (!initialQuote) {
+      const lines = Array.isArray(this._lyricsData?.lines) ? this._lyricsData.lines : [];
+      if (lines.length) {
+        const idx = Math.max(0, Math.min(lines.length - 1, this._activeLyricIdx >= 0 ? this._activeLyricIdx : 0));
+        initialQuote = [lines[idx]?.text, lines[idx + 1]?.text].filter(Boolean).join("\n");
+      } else if (this._lyricsData?.plain) {
+        initialQuote = this._lyricsData.plain.split(/\r?\n/).filter((l) => l.trim()).slice(0, 2).join("\n");
+      } else {
+        initialQuote = this.currentTrack?.title ? `"${this.currentTrack.title}"` : "Play a song to share your favorite line.";
+      }
+    }
+    textarea.value = initialQuote;
+    if (status) status.textContent = "";
+    modal.classList.remove("hidden");
+    this.renderLyricPosterCanvas();
+  }
+
+  renderLyricPosterCanvas() {
+    const canvas = document.getElementById("music-poster-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width, H = canvas.height;
+    const theme = this._posterTheme || "aura";
+    const { c1, c2 } = this._auraColors || { c1: [59, 130, 246], c2: [139, 92, 246] };
+
+    const palettes = {
+      aura:     { bg1: `rgb(${c1[0]},${c1[1]},${c1[2]})`, bg2: `rgb(${Math.round(c2[0]*0.35)},${Math.round(c2[1]*0.35)},${Math.round(c2[2]*0.42)})`, fg: "#ffffff", sub: "rgba(255,255,255,0.78)" },
+      midnight: { bg1: "#0f172a", bg2: "#020617", fg: "#f8fafc", sub: "rgba(148,163,184,0.88)" },
+      cyber:    { bg1: "#0891b2", bg2: "#312e81", fg: "#ecfeff", sub: "rgba(165,243,252,0.88)" },
+      crimson:  { bg1: "#9f1239", bg2: "#18040e", fg: "#fff1f2", sub: "rgba(254,205,211,0.86)" },
+      ivory:    { bg1: "#f4f4f5", bg2: "#d4d4d8", fg: "#09090b", sub: "rgba(24,24,27,0.72)" }
+    };
+    const p = palettes[theme] || palettes.aura;
+
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, p.bg1);
+    bg.addColorStop(1, p.bg2);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle glass sheen
+    const sheen = ctx.createRadialGradient(W * 0.2, H * 0.15, 20, W * 0.2, H * 0.15, W * 0.85);
+    sheen.addColorStop(0, theme === "ivory" ? "rgba(255,255,255,0.6)" : "rgba(255,255,255,0.18)");
+    sheen.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw quote text wrapped cleanly
+    const drawContent = (imgObj = null) => {
+      // Top track header card
+      const pad = 76;
+      const artSize = 112;
+      ctx.save();
+      if (ctx.roundRect) {
+        ctx.beginPath();
+        ctx.roundRect(pad, pad, artSize, artSize, 22);
+        ctx.clip();
+      }
+      if (imgObj) {
+        ctx.drawImage(imgObj, pad, pad, artSize, artSize);
+      } else {
+        ctx.fillStyle = theme === "ivory" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.14)";
+        ctx.fillRect(pad, pad, artSize, artSize);
+        ctx.fillStyle = p.fg;
+        ctx.font = "800 46px 'Plus Jakarta Sans', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("♪", pad + artSize / 2, pad + artSize / 2);
+      }
+      ctx.restore();
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = p.fg;
+      ctx.font = "800 34px 'Plus Jakarta Sans', sans-serif";
+      const tTitle = String(this.currentTrack?.title || "skience music").slice(0, 34);
+      ctx.fillText(tTitle, pad + artSize + 28, pad + 52);
+      ctx.fillStyle = p.sub;
+      ctx.font = "600 24px 'Plus Jakarta Sans', sans-serif";
+      const tArtist = String(this.currentTrack?.artist || "skience.io").slice(0, 42);
+      ctx.fillText(tArtist, pad + artSize + 28, pad + 88);
+
+      // Quote body
+      const rawQuote = (document.getElementById("music-poster-text")?.value || "").trim() || "♪";
+      const maxWidth = W - pad * 2;
+      ctx.fillStyle = p.fg;
+      ctx.font = "800 58px 'Plus Jakarta Sans', sans-serif";
+      const paragraphs = rawQuote.split(/\r?\n/);
+      const wrapped = [];
+      for (const para of paragraphs) {
+        const words = para.split(/\s+/).filter(Boolean);
+        let line = "";
+        for (const w of words) {
+          const test = line ? `${line} ${w}` : w;
+          if (ctx.measureText(test).width > maxWidth && line) {
+            wrapped.push(line);
+            line = w;
+          } else {
+            line = test;
+          }
+        }
+        if (line) wrapped.push(line);
+      }
+      const lineH = 74;
+      const totalH = wrapped.length * lineH;
+      let y = Math.max(320, (H - totalH) / 2 + 24);
+      for (const ln of wrapped.slice(0, 8)) {
+        ctx.fillText(ln, pad, y);
+        y += lineH;
+      }
+
+      // Bottom brand badge
+      ctx.fillStyle = p.sub;
+      ctx.font = "700 22px 'Space Grotesk', 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText("SKIENCE.IO  ·  LYRICS", pad, H - 64);
+    };
+
+    const coverUrl = this.currentTrack?.cover || "";
+    if (!coverUrl) {
+      drawContent(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = sheen;
+        ctx.fillRect(0, 0, W, H);
+        drawContent(img);
+      } catch (_) {
+        drawContent(null);
+      }
+    };
+    img.onerror = () => drawContent(null);
+    img.src = coverUrl;
+    drawContent(null);
+  }
+
+  // ========================================================================
+  // 5. LISTENING STATS & "SKIENCE WRAPPED" MINI-DASHBOARD
+  // ========================================================================
+  loadListeningStats() {
+    const def = { totalSeconds: 0, totalPlays: 0, lateNightPlays: 0, currentStreak: 0, lastDayKey: "", tracks: {} };
+    try {
+      const raw = JSON.parse(localStorage.getItem("skience_music_stats_v1") || "null");
+      if (raw && typeof raw === "object") {
+        return { ...def, ...raw, tracks: raw.tracks && typeof raw.tracks === "object" ? raw.tracks : {} };
+      }
+    } catch (_) {}
+    return def;
+  }
+
+  saveListeningStats() {
+    try {
+      localStorage.setItem(this.statsStorageKey, JSON.stringify(this.stats));
+    } catch (_) {}
+  }
+
+  getTrackPlayCount(track) {
+    const key = this.getTrackDedupKey(track);
+    return key ? (Number(this.stats?.tracks?.[key]?.plays) || 0) : 0;
+  }
+
+  tickListeningStats() {
+    const tr = this.currentTrack;
+    if (!tr || !this.isPlaying) return;
+    const now = Date.now();
+    if (!this._statsLastTickMs) {
+      this._statsLastTickMs = now;
+      return;
+    }
+    const dtSec = Math.min(10, Math.max(0, (now - this._statsLastTickMs) / 1000));
+    if (dtSec < 0.4) return;
+    this._statsLastTickMs = now;
+
+    const key = this.getTrackDedupKey(tr);
+    if (!key) return;
+    if (!this.stats.tracks[key]) {
+      this.stats.tracks[key] = {
+        id: tr.id,
+        title: tr.title || "Untitled",
+        artist: tr.artist || "Unknown",
+        album: tr.album || "",
+        cover: tr.cover || "",
+        duration: Number(tr.duration) || 0,
+        streamType: tr.streamType || "youtube",
+        previewUrl: tr.previewUrl || "",
+        videoId: tr.videoId || "",
+        plays: 0,
+        seconds: 0,
+        lastPlayedAt: now
+      };
+    }
+    const rec = this.stats.tracks[key];
+    rec.seconds = (Number(rec.seconds) || 0) + dtSec;
+    rec.lastPlayedAt = now;
+    if (tr.cover && !rec.cover) rec.cover = tr.cover;
+    this.stats.totalSeconds = (Number(this.stats.totalSeconds) || 0) + dtSec;
+
+    if (this._statsPlayRecordedKey !== key && this.getCurrentTime() >= 2.5) {
+      this._statsPlayRecordedKey = key;
+      rec.plays = (Number(rec.plays) || 0) + 1;
+      this.stats.totalPlays = (Number(this.stats.totalPlays) || 0) + 1;
+      const hr = new Date().getHours();
+      if (hr >= 22 || hr < 5) this.stats.lateNightPlays = (Number(this.stats.lateNightPlays) || 0) + 1;
+      const d = new Date();
+      const todayKey = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      if (this.stats.lastDayKey !== todayKey) {
+        const y = new Date(Date.now() - 86400000);
+        const yKey = `${y.getFullYear()}-${y.getMonth() + 1}-${y.getDate()}`;
+        this.stats.currentStreak = this.stats.lastDayKey === yKey ? (Number(this.stats.currentStreak) || 0) + 1 : 1;
+        this.stats.lastDayKey = todayKey;
+      }
+    }
+    this.saveListeningStats();
+  }
+
+  renderStatsDashboard() {
+    const box = document.getElementById("music-stats-content");
+    if (!box) return;
+    const st = this.stats || { totalSeconds: 0, totalPlays: 0, lateNightPlays: 0, currentStreak: 0, tracks: {} };
+    const entries = Object.values(st.tracks || {});
+    const mins = Math.round((Number(st.totalSeconds) || 0) / 60);
+    const topTracks = [...entries]
+      .sort((a, b) => (b.plays - a.plays) || (b.seconds - a.seconds))
+      .slice(0, 10);
+
+    const artistMap = new Map();
+    for (const t of entries) {
+      const aName = String(t.artist || "Unknown").split(",")[0].trim() || "Unknown";
+      const prev = artistMap.get(aName) || { name: aName, plays: 0, seconds: 0 };
+      prev.plays += Number(t.plays) || 0;
+      prev.seconds += Number(t.seconds) || 0;
+      artistMap.set(aName, prev);
+    }
+    const topArtists = [...artistMap.values()]
+      .sort((a, b) => (b.plays - a.plays) || (b.seconds - a.seconds))
+      .slice(0, 5);
+    const maxArtistScore = Math.max(1, ...topArtists.map((a) => a.plays || a.seconds / 60));
+
+    box.innerHTML = `
+      <div class="music-stats-kpis">
+        <div class="music-stat-card">
+          <div class="music-stat-val">${mins}</div>
+          <div class="music-stat-lbl">minutes listened</div>
+        </div>
+        <div class="music-stat-card">
+          <div class="music-stat-val">${Number(st.totalPlays) || 0}</div>
+          <div class="music-stat-lbl">total plays</div>
+        </div>
+        <div class="music-stat-card">
+          <div class="music-stat-val">${Number(st.currentStreak) || 0}d</div>
+          <div class="music-stat-lbl">day streak</div>
+        </div>
+        <div class="music-stat-card">
+          <div class="music-stat-val">${Number(st.lateNightPlays) || 0}</div>
+          <div class="music-stat-lbl">late-night sessions</div>
+        </div>
+      </div>
+      <div class="music-section-block" style="margin-top:20px;">
+        <div class="music-section-header">
+          <h3 class="music-section-title">top artists</h3>
+          <button type="button" class="auth-secondary-btn" id="music-stats-reset-btn" style="padding:5px 11px;font-size:0.75rem;">Reset Stats</button>
+        </div>
+        <div class="music-stats-artists" id="music-stats-artists"></div>
+      </div>
+      <div class="music-section-block" style="margin-top:22px;">
+        <div class="music-section-header">
+          <h3 class="music-section-title">your top 10</h3>
+          ${topTracks.length ? `<button type="button" class="music-play-all-btn" id="music-stats-play-top10">▶ play top 10</button>` : ""}
+        </div>
+        <div class="music-detail-list" id="music-stats-top10"></div>
+      </div>
+    `;
+
+    const artistsEl = box.querySelector("#music-stats-artists");
+    if (!topArtists.length) {
+      artistsEl.innerHTML = `<div class="music-loading-msg">Play a few songs and your top artists will light up here.</div>`;
+    } else {
+      topArtists.forEach((ar, i) => {
+        const pct = Math.max(8, Math.round(((ar.plays || ar.seconds / 60) / maxArtistScore) * 100));
+        const row = document.createElement("div");
+        row.className = "music-artist-stat-row";
+        row.innerHTML = `
+          <span class="music-artist-stat-rank">#${i + 1}</span>
+          <span class="music-artist-stat-name">${escapeHtml(ar.name)}</span>
+          <div class="music-artist-stat-bar"><span style="width:${pct}%"></span></div>
+          <span class="music-artist-stat-meta">${ar.plays} play${ar.plays === 1 ? "" : "s"}</span>
+        `;
+        artistsEl.appendChild(row);
+      });
+    }
+
+    const top10El = box.querySelector("#music-stats-top10");
+    if (!topTracks.length) {
+      top10El.innerHTML = `<div class="music-loading-msg">No listening history yet — hit play on anything to start building your Skience Wrapped.</div>`;
+    } else {
+      topTracks.forEach((tr, idx) => top10El.appendChild(this.buildTrackRow(tr, topTracks, idx)));
+      box.querySelector("#music-stats-play-top10")?.addEventListener("click", () => {
+        this.playFromList(topTracks, 0, { allowInitialShuffle: true });
+      });
+    }
+
+    const resetBtn = box.querySelector("#music-stats-reset-btn");
+    resetBtn?.addEventListener("click", () => {
+      if (Date.now() > this._statsResetArmedUntil) {
+        this._statsResetArmedUntil = Date.now() + 4500;
+        resetBtn.textContent = "Click again to confirm";
+        return;
+      }
+      this._statsResetArmedUntil = 0;
+      this.stats = { totalSeconds: 0, totalPlays: 0, lateNightPlays: 0, currentStreak: 0, lastDayKey: "", tracks: {} };
+      this.saveListeningStats();
+      this.renderStatsDashboard();
+    });
+  }
+
+  initUpgradedMusicFeatures() {
+    this.syncFxUi();
+
+    // Stats nav tab
+    document.getElementById("music-nav-stats")?.addEventListener("click", () => {
+      this.renderStatsDashboard();
+      this.navigateTo("stats");
+    });
+
+    // FX Console toggle & controls
+    const fxDrawer = document.getElementById("music-fx-drawer");
+    const toggleFx = () => {
+      this.fxOpen = !this.fxOpen;
+      fxDrawer?.classList.toggle("hidden", !this.fxOpen);
+      this.syncFxUi();
+    };
+    document.getElementById("music-btn-fx")?.addEventListener("click", toggleFx);
+    document.getElementById("music-fx-close")?.addEventListener("click", () => {
+      this.fxOpen = false;
+      fxDrawer?.classList.add("hidden");
+      this.syncFxUi();
+    });
+    document.getElementById("music-deck-open-fx")?.addEventListener("click", toggleFx);
+
+    document.querySelectorAll("#music-fx-presets .music-fx-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.fx;
+        const preset = this.getFxPresets()[key];
+        if (!preset) return;
+        this.fxState = { preset: key, ...preset };
+        this.applyFxState();
+      });
+    });
+
+    const bindFxRange = (id, field, parseFn) => {
+      document.getElementById(id)?.addEventListener("input", (e) => {
+        this.fxState.preset = "custom";
+        this.fxState[field] = parseFn(e.target.value);
+        this.applyFxState();
+      });
+    };
+    bindFxRange("music-fx-speed", "speed", (v) => Number(v) || 1);
+    bindFxRange("music-fx-bass", "bass", (v) => Math.round(Number(v) || 0));
+    bindFxRange("music-fx-mid", "mid", (v) => Math.round(Number(v) || 0));
+    bindFxRange("music-fx-treble", "treble", (v) => Math.round(Number(v) || 0));
+    bindFxRange("music-fx-reverb", "reverb", (v) => Math.round(Number(v) || 0));
+    document.getElementById("music-fx-8d")?.addEventListener("change", (e) => {
+      this.fxState.preset = "custom";
+      this.fxState.orbit8d = Boolean(e.target.checked);
+      this.applyFxState();
+    });
+
+    // Deck / Car Mode controls
+    document.getElementById("music-btn-deck")?.addEventListener("click", () => {
+      if (this.deckOpen) this.closeDeckMode();
+      else this.openDeckMode();
+    });
+    document.getElementById("music-np-art-wrap")?.addEventListener("click", () => {
+      if (this.currentTrack) this.openDeckMode();
+    });
+    document.getElementById("music-deck-close")?.addEventListener("click", () => this.closeDeckMode());
+    document.getElementById("music-deck-play")?.addEventListener("click", () => this.togglePlay());
+    document.getElementById("music-deck-next")?.addEventListener("click", () => this.playNext());
+    document.getElementById("music-deck-prev")?.addEventListener("click", () => this.playPrev());
+    document.getElementById("music-deck-shuffle")?.addEventListener("click", () => {
+      document.getElementById("music-btn-shuffle")?.click();
+      document.getElementById("music-deck-shuffle")?.classList.toggle("active", this.isShuffle);
+    });
+    document.getElementById("music-deck-repeat")?.addEventListener("click", () => {
+      document.getElementById("music-btn-repeat")?.click();
+      document.getElementById("music-deck-repeat")?.classList.toggle("active", this.repeatMode !== "off");
+    });
+    document.getElementById("music-deck-open-lyrics")?.addEventListener("click", () => {
+      this.closeDeckMode();
+      this.openLyrics();
+    });
+    const deckSeek = document.getElementById("music-deck-seek");
+    deckSeek?.addEventListener("input", () => {
+      const dur = this.getCurrentDuration();
+      if (dur > 0) this.seekTo((Number(deckSeek.value) / 100) * dur);
+    });
+
+    // Lyric Poster Generator controls
+    const posterModal = document.getElementById("music-poster-modal");
+    document.getElementById("music-lyrics-share")?.addEventListener("click", () => this.openLyricPosterModal());
+    document.getElementById("music-deck-share-card")?.addEventListener("click", () => this.openLyricPosterModal());
+    document.getElementById("music-poster-close")?.addEventListener("click", () => posterModal?.classList.add("hidden"));
+    posterModal?.addEventListener("click", (e) => {
+      if (e.target === posterModal) posterModal.classList.add("hidden");
+    });
+    document.getElementById("music-poster-text")?.addEventListener("input", () => this.renderLyricPosterCanvas());
+    document.querySelectorAll("#music-poster-themes .music-fx-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._posterTheme = btn.dataset.theme || "aura";
+        document.querySelectorAll("#music-poster-themes .music-fx-preset").forEach((b) => b.classList.toggle("active", b === btn));
+        this.renderLyricPosterCanvas();
+      });
+    });
+    document.getElementById("music-poster-download")?.addEventListener("click", () => {
+      const cv = document.getElementById("music-poster-canvas");
+      const status = document.getElementById("music-poster-status");
+      if (!cv) return;
+      const slug = String(this.currentTrack?.title || "skience-lyric").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32);
+      const a = document.createElement("a");
+      a.download = `${slug || "skience"}-card.png`;
+      a.href = cv.toDataURL("image/png");
+      a.click();
+      if (status) status.textContent = "Downloaded PNG card.";
+    });
+    document.getElementById("music-poster-copy")?.addEventListener("click", async () => {
+      const cv = document.getElementById("music-poster-canvas");
+      const status = document.getElementById("music-poster-status");
+      if (!cv) return;
+      try {
+        const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        if (status) status.textContent = "Copied image to clipboard!";
+      } catch (_) {
+        if (status) status.textContent = "Clipboard blocked — use Download PNG instead.";
+      }
+    });
   }
 }
 

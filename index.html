@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=148.0">
-  <link rel="stylesheet" href="ios27.css?v=102.0">
+  <link rel="stylesheet" href="ios27.css?v=103.0">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="manifest" href="manifest.json">
   <script>
@@ -659,6 +659,10 @@
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5"/><polyline points="4.8 7 8 10.2 11.2 7"/><path d="M3 12.8h10"/></svg>
               <span>downloads</span>
             </button>
+            <button type="button" class="music-top-tab" id="music-nav-stats">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="13" x2="3" y2="9"/><line x1="8" y1="13" x2="8" y2="3.5"/><line x1="13" y1="13" x2="13" y2="6.5"/></svg>
+              <span>stats</span>
+            </button>
             <span class="music-offline-pill hidden" id="music-offline-pill" title="No internet connection — playing saved offline audio">Offline</span>
           </div>
           <input type="file" id="music-local-import-input" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac" multiple class="hidden" />
@@ -749,6 +753,150 @@
             <h2 class="music-greeting">downloads</h2>
             <div id="music-downloads-content"></div>
           </div>
+
+          <!-- VIEW 6: LISTENING STATS & WRAPPED DASHBOARD -->
+          <div id="music-stats-view" class="music-view hidden">
+            <h2 class="music-greeting">your wrapped</h2>
+            <div id="music-stats-content"></div>
+          </div>
+        </div>
+
+        <!-- Live Reactive Audio Visualizer Canvas (behind transport bar) -->
+        <canvas class="music-viz-canvas" id="music-viz-canvas" width="900" height="84" aria-hidden="true"></canvas>
+
+        <!-- Sound FX Console Floating Drawer -->
+        <div class="music-fx-drawer hidden" id="music-fx-drawer" aria-label="Sound FX Console">
+          <div class="music-drawer-head">
+            <span>sound fx console</span>
+            <button type="button" class="music-drawer-close" id="music-fx-close" aria-label="Close Sound FX">&times;</button>
+          </div>
+          <div class="music-fx-body">
+            <div class="music-fx-presets" id="music-fx-presets">
+              <button type="button" class="music-fx-preset active" data-fx="normal">Normal</button>
+              <button type="button" class="music-fx-preset" data-fx="bass">Bass Boost</button>
+              <button type="button" class="music-fx-preset" data-fx="slowed">Slowed + Reverb</button>
+              <button type="button" class="music-fx-preset" data-fx="nightcore">Nightcore</button>
+              <button type="button" class="music-fx-preset" data-fx="lofi">Lo-Fi</button>
+              <button type="button" class="music-fx-preset" data-fx="8d">8D Orbit</button>
+            </div>
+            <div class="music-fx-row">
+              <label for="music-fx-speed">Speed <span id="music-fx-speed-val">1.00×</span></label>
+              <input type="range" id="music-fx-speed" min="0.7" max="1.45" step="0.05" value="1" />
+            </div>
+            <div class="music-fx-row">
+              <label for="music-fx-bass">Bass <span id="music-fx-bass-val">0 dB</span></label>
+              <input type="range" id="music-fx-bass" min="-10" max="12" step="1" value="0" />
+            </div>
+            <div class="music-fx-row">
+              <label for="music-fx-mid">Mid <span id="music-fx-mid-val">0 dB</span></label>
+              <input type="range" id="music-fx-mid" min="-10" max="10" step="1" value="0" />
+            </div>
+            <div class="music-fx-row">
+              <label for="music-fx-treble">Treble <span id="music-fx-treble-val">0 dB</span></label>
+              <input type="range" id="music-fx-treble" min="-10" max="12" step="1" value="0" />
+            </div>
+            <div class="music-fx-row">
+              <label for="music-fx-reverb">Reverb <span id="music-fx-reverb-val">0%</span></label>
+              <input type="range" id="music-fx-reverb" min="0" max="100" step="5" value="0" />
+            </div>
+            <label class="music-fx-toggle">
+              <input type="checkbox" id="music-fx-8d" />
+              <span>8D Spatial Orbit</span>
+            </label>
+            <div class="music-fx-note" id="music-fx-note">EQ, reverb &amp; 8D run live on local/direct audio · Speed works everywhere</div>
+          </div>
+        </div>
+
+        <!-- Full-Screen Deck / Car Mode Overlay -->
+        <div class="music-deck-overlay hidden" id="music-deck-overlay" aria-label="Deck Mode">
+          <div class="music-deck-bg" aria-hidden="true"></div>
+          <div class="music-deck-topbar">
+            <span class="music-deck-badge">SKIENCE DECK</span>
+            <div class="music-deck-top-actions">
+              <button type="button" class="music-lyrics-mini-btn" id="music-deck-open-fx">FX</button>
+              <button type="button" class="music-lyrics-mini-btn" id="music-deck-open-lyrics">Lyrics</button>
+              <button type="button" class="music-lyrics-mini-btn" id="music-deck-share-card">Share Card</button>
+              <button type="button" class="music-lyrics-close-btn" id="music-deck-close" title="Exit Deck Mode">&times;</button>
+            </div>
+          </div>
+          <div class="music-deck-center">
+            <div class="music-deck-stage">
+              <canvas class="music-deck-viz" id="music-deck-viz" width="420" height="420" aria-hidden="true"></canvas>
+              <div class="music-deck-vinyl" id="music-deck-vinyl">
+                <div class="music-deck-grooves" aria-hidden="true"></div>
+                <div class="music-deck-label">
+                  <img id="music-deck-art" src="" alt="" onerror="this.style.opacity='0'" />
+                  <div class="music-deck-art-fallback" id="music-deck-art-fallback">♪</div>
+                </div>
+                <div class="music-deck-spindle" aria-hidden="true"></div>
+              </div>
+            </div>
+            <div class="music-deck-info">
+              <h2 class="music-deck-title" id="music-deck-title">Pick a song</h2>
+              <p class="music-deck-artist" id="music-deck-artist"></p>
+              <div class="music-deck-lyric-peek" id="music-deck-lyric-peek">
+                <div class="music-deck-lyric-cur" id="music-deck-lyric-cur"></div>
+                <div class="music-deck-lyric-next" id="music-deck-lyric-next"></div>
+              </div>
+            </div>
+          </div>
+          <div class="music-deck-controls">
+            <div class="music-deck-scrub-row">
+              <span class="music-time-label" id="music-deck-time-cur">0:00</span>
+              <input type="range" class="music-seek-slider" id="music-deck-seek" min="0" max="100" value="0" step="0.5" aria-label="Deck seek track" />
+              <span class="music-time-label" id="music-deck-time-dur">0:00</span>
+            </div>
+            <div class="music-deck-buttons">
+              <button type="button" class="music-ctrl-icon music-deck-icon" id="music-deck-shuffle" title="Shuffle">
+                <svg viewBox="0 0 16 16" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 2.5 13.5 5 11 7.5"/><polyline points="11 8.5 13.5 11 11 13.5"/><path d="M2.5 5h3l4.5 6h3.5"/><path d="M2.5 11h3l1.3-1.7M9.7 6.7L10 6h3.5"/></svg>
+              </button>
+              <button type="button" class="music-ctrl-icon music-deck-icon" id="music-deck-prev" title="Previous">
+                <svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor"><rect x="3" y="3.5" width="2" height="9" rx=".6"/><polygon points="5.5 8 13 3.5 13 12.5"/></svg>
+              </button>
+              <button type="button" class="music-play-circle music-deck-play" id="music-deck-play" title="Play / Pause">
+                <svg id="music-deck-play-svg" viewBox="0 0 16 16" width="24" height="24" fill="currentColor"><polygon points="4.5 2.5 13.5 8 4.5 13.5"/></svg>
+                <svg id="music-deck-pause-svg" class="hidden" viewBox="0 0 16 16" width="24" height="24" fill="currentColor"><rect x="3.5" y="2.8" width="3.2" height="10.4" rx=".8"/><rect x="9.3" y="2.8" width="3.2" height="10.4" rx=".8"/></svg>
+              </button>
+              <button type="button" class="music-ctrl-icon music-deck-icon" id="music-deck-next" title="Next">
+                <svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor"><polygon points="3 3.5 10.5 8 3 12.5"/><rect x="11" y="3.5" width="2" height="9" rx=".6"/></svg>
+              </button>
+              <button type="button" class="music-ctrl-icon music-deck-icon" id="music-deck-repeat" title="Repeat">
+                <svg viewBox="0 0 16 16" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="11.5 2 14 4.5 11.5 7"/><path d="M2.5 8V6a1.5 1.5 0 0 1 1.5-1.5h10"/><polyline points="4.5 14 2 11.5 4.5 9"/><path d="M13.5 8v2a1.5 1.5 0 0 1-1.5 1.5H2"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- One-Click Lyric Poster Generator Modal -->
+        <div class="music-poster-modal hidden" id="music-poster-modal" role="dialog" aria-modal="true" aria-label="Lyric Poster Generator">
+          <div class="music-poster-card">
+            <div class="music-drawer-head">
+              <span>share lyric card</span>
+              <button type="button" class="music-drawer-close" id="music-poster-close" aria-label="Close Lyric Card">&times;</button>
+            </div>
+            <div class="music-poster-layout">
+              <div class="music-poster-preview-wrap">
+                <canvas id="music-poster-canvas" width="900" height="1125"></canvas>
+              </div>
+              <div class="music-poster-controls">
+                <label class="music-poster-label" for="music-poster-text">Quote lines</label>
+                <textarea id="music-poster-text" class="music-poster-textarea" rows="4" placeholder="Type or pick lyric lines..."></textarea>
+                <div class="music-poster-label">Theme</div>
+                <div class="music-poster-themes" id="music-poster-themes">
+                  <button type="button" class="music-fx-preset active" data-theme="aura">Aura</button>
+                  <button type="button" class="music-fx-preset" data-theme="midnight">Midnight</button>
+                  <button type="button" class="music-fx-preset" data-theme="cyber">Cyber</button>
+                  <button type="button" class="music-fx-preset" data-theme="crimson">Crimson</button>
+                  <button type="button" class="music-fx-preset" data-theme="ivory">Ivory</button>
+                </div>
+                <div class="music-poster-actions">
+                  <button type="button" class="music-play-all-btn" id="music-poster-download">↓ Download PNG</button>
+                  <button type="button" class="auth-secondary-btn" id="music-poster-copy" style="padding:7px 14px;font-size:0.8rem;">Copy Image</button>
+                </div>
+                <div class="music-poster-status" id="music-poster-status"></div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Optional Stage / Official Full Stream Embed + Queue Overlay -->
@@ -787,6 +935,7 @@
               <div class="music-lyrics-badges-row">
                 <span class="music-lyrics-source-badge hidden" id="music-lyrics-badge">Synced</span>
                 <button type="button" class="music-lyrics-mini-btn hidden" id="music-lyrics-refresh" title="Refresh lyrics">↻ Refresh</button>
+                <button type="button" class="music-lyrics-mini-btn" id="music-lyrics-share" title="Create shareable lyric poster card">Share Card</button>
                 <select class="music-lyrics-alt-select hidden" id="music-lyrics-alt-select" aria-label="Switch lyrics version" title="Switch lyrics version"></select>
                 <div class="music-lyrics-offset-pill" title="Adjust lyric timing">
                   <button type="button" id="music-lyrics-off-minus" aria-label="Delay lyrics by 0.1s">-0.1s</button>
@@ -848,6 +997,12 @@
           </div>
 
           <div class="music-controls-right">
+            <button type="button" class="music-ctrl-icon" id="music-btn-fx" title="Sound FX Console (EQ, Bass, 8D, Speed)">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="3" x2="3" y2="13"/><line x1="8" y1="3" x2="8" y2="13"/><line x1="13" y1="3" x2="13" y2="13"/><circle cx="3" cy="6" r="1.6" fill="currentColor"/><circle cx="8" cy="10" r="1.6" fill="currentColor"/><circle cx="13" cy="5.5" r="1.6" fill="currentColor"/></svg>
+            </button>
+            <button type="button" class="music-ctrl-icon" id="music-btn-deck" title="Deck / Car Mode">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.8"/></svg>
+            </button>
             <button type="button" class="music-ctrl-icon" id="music-btn-lyrics" title="Synchronized Lyrics">
               <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.2h11a1.2 1.2 0 0 1 1.2 1.2v6.4a1.2 1.2 0 0 1-1.2 1.2H6.5L3.3 14v-2H2.5a1.2 1.2 0 0 1-1.2-1.2V4.4a1.2 1.2 0 0 1 1.2-1.2z"/><circle cx="6.1" cy="8.1" r="1" fill="currentColor" stroke="none"/><path d="M7.1 8.1V5.7l3.1-.5v2.7"/><circle cx="9.2" cy="8.3" r="1" fill="currentColor" stroke="none"/></svg>
             </button>
@@ -1830,6 +1985,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=185.0"></script>
+  <script src="app.js?v=186.0"></script>
 </body>
 </html>
