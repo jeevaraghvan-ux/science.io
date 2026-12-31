@@ -4348,17 +4348,30 @@ class VaultController {
     });
   }
 
-  async faceApiFetch(action, { method = "GET", body = null, auth = false } = {}) {
+  async faceApiFetch(action, { method = "GET", body = null, auth = false, timeoutMs = 8000 } = {}) {
     const headers = { "Content-Type": "application/json" };
     if (auth && this.vaultToken) {
       headers.Authorization = `Bearer ${this.vaultToken}`;
     }
-    const res = await fetch(`/api/vault-face?action=${encodeURIComponent(action)}`, {
-      method,
-      cache: "no-store",
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetch(`/api/vault-face?action=${encodeURIComponent(action)}&t=${Date.now()}`, {
+        method,
+        cache: "no-store",
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      if (e?.name === "AbortError") {
+        throw new Error("Face ID server timed out. Tap Try Face ID Again.");
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data?.error || `Face ID API error (${res.status})`);
