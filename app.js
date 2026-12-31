@@ -4230,22 +4230,31 @@ class ConfettiEngine {
   }
 }
 
-// ADMIN SECURITY VAULT CONTROLLER
+// ADMIN SECURITY VAULT CONTROLLER (Apple Face ID Edition — Passcode Erased)
 class VaultController {
   constructor(app) {
     this.app = app;
-    this.code = "6151983";
-    this.currentPin = "";
     this.isUnlocked = false;
+    this.vaultToken = "";
     this.openCreatorAfterUnlock = false;
     this.activeTab = "architect";
     this.architectSquares = [];
     this.editingNoteId = null;
     this._adminMounted = false;
+    this._faceApiLoaded = false;
+    this._faceApiLoadPromise = null;
+    this._cameraStream = null;
+    this._scanTimer = null;
+    this._scanToken = 0;
+    this._faceSettings = { strictness: 0.48, livenessRequired: true };
+    this._enrolledFaces = [];
+    this._enrollReplaceId = "";
+    this._lastDeleteArm = { id: "", until: 0 };
   }
 
   init() {
-    this.setupKeypad();
+    this.renderTickRing("vault-face-tick-ring");
+    this.setupFaceLockControls();
     this.setupVaultTriggers();
   }
 
@@ -4258,6 +4267,7 @@ class VaultController {
     const container = document.getElementById("vault-admin-view");
     if (!container) return;
     container.innerHTML = this.getAdminViewHTML();
+    this.mountFaceIdAdminTab(container);
     this._adminMounted = true;
     document.getElementById("vault-admin-close")?.addEventListener("click", () => this.close());
     document.getElementById("btn-vault-relock")?.addEventListener("click", () => this.relock());
@@ -4283,117 +4293,691 @@ class VaultController {
     this.app?.updatePublishBadge?.();
   }
 
-  setupKeypad() {
-    const keypadBtns = document.querySelectorAll(".keypad-btn");
-    keypadBtns.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const key = btn.dataset.key;
-        sounds.playKeypadTap();
+  renderTickRing(svgId, totalTicks = 36) {
+    const svg = document.getElementById(svgId);
+    if (!svg) return;
+    const cx = 130, cy = 130, r1 = 109, r2 = 123;
+    const parts = [];
+    for (let i = 0; i < totalTicks; i++) {
+      const ang = (i / totalTicks) * Math.PI * 2 - Math.PI / 2;
+      const x1 = (cx + Math.cos(ang) * r1).toFixed(1);
+      const y1 = (cy + Math.sin(ang) * r1).toFixed(1);
+      const x2 = (cx + Math.cos(ang) * r2).toFixed(1);
+      const y2 = (cy + Math.sin(ang) * r2).toFixed(1);
+      parts.push(`<line class="faceid-tick" data-tick="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
+    }
+    svg.innerHTML = parts.join("");
+  }
 
-        if (key === "clear") {
-          this.currentPin = "";
-        } else if (key === "back") {
-          this.currentPin = this.currentPin.slice(0, -1);
-        } else if (this.currentPin.length < 7) {
-          this.currentPin += key;
-        }
+  setTickProgress(svgId, ratio, stateClass = "") {
+    const svg = document.getElementById(svgId);
+    if (!svg) return;
+    const ticks = svg.querySelectorAll(".faceid-tick");
+    const litCount = Math.round(Math.max(0, Math.min(1, ratio)) * ticks.length);
+    ticks.forEach((tk, idx) => {
+      tk.classList.toggle("lit", idx < litCount);
+      tk.classList.toggle("success", stateClass === "success");
+      tk.classList.toggle("error", stateClass === "error");
+    });
+  }
 
-        this.updatePinDisplay();
-
-        if (this.currentPin.length === 7) {
-          this.verifyPin();
-        }
+  setupFaceLockControls() {
+    document.getElementById("btn-vault-face-retry")?.addEventListener("click", () => {
+      sounds.playClick();
+      this.startVaultLockFlow();
+    });
+    document.getElementById("btn-vault-face-bootstrap")?.addEventListener("click", () => {
+      sounds.playClick();
+      const label = document.getElementById("vault-face-bootstrap-name")?.value?.trim() || "Jeeva";
+      this.runFaceEnrollment({
+        mode: "bootstrap",
+        label,
+        videoId: "vault-face-video",
+        tickSvgId: "vault-face-tick-ring",
+        guidanceId: "vault-face-guidance",
+        successId: "vault-face-success",
+        glyphId: "vault-face-glyph",
+        circleId: "vault-face-circle",
+        beamId: "vault-face-scan-beam",
       });
     });
-
     window.addEventListener("keydown", (e) => {
       const vaultModal = document.getElementById("vault-modal");
       if (!vaultModal || vaultModal.classList.contains("hidden")) return;
-      if (this.isUnlocked) return;
+      if (e.key === "Escape") this.close();
+    });
+  }
 
-      if (e.key >= "0" && e.key <= "9") {
-        if (this.currentPin.length < 7) {
-          sounds.playKeypadTap();
-          this.currentPin += e.key;
-          this.updatePinDisplay();
-          if (this.currentPin.length === 7) {
-            this.verifyPin();
+  async faceApiFetch(action, { method = "GET", body = null, auth = false } = {}) {
+    const headers = { "Content-Type": "application/json" };
+    if (auth && this.vaultToken) {
+      headers.Authorization = `Bearer ${this.vaultToken}`;
+    }
+    const res = await fetch(`/api/vault-face?action=${encodeURIComponent(action)}`, {
+      method,
+      cache: "no-store",
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data?.error || `Face ID API error (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  async loadFaceApiLibrary(guidanceEl = null) {
+    if (this._faceApiLoaded && window.faceapi) return window.faceapi;
+    if (this._faceApiLoadPromise) return this._faceApiLoadPromise;
+    this._faceApiLoadPromise = (async () => {
+      if (guidanceEl) guidanceEl.textContent = "Loading Face ID neural engine…";
+      if (!window.faceapi) {
+        await new Promise((resolve, reject) => {
+          const existing = document.querySelector('script[data-faceapi-lib="1"]');
+          if (existing) {
+            existing.addEventListener("load", resolve, { once: true });
+            existing.addEventListener("error", () => reject(new Error("Could not load Face ID library.")), { once: true });
+            return;
+          }
+          const s = document.createElement("script");
+          s.src = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.min.js";
+          s.async = true;
+          s.dataset.faceapiLib = "1";
+          s.onload = resolve;
+          s.onerror = () => reject(new Error("Could not load Face ID library."));
+          document.head.appendChild(s);
+        });
+      }
+      const modelUrl = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/";
+      await Promise.all([
+        window.faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
+        window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
+        window.faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
+      ]);
+      this._faceApiLoaded = true;
+      return window.faceapi;
+    })().catch((err) => {
+      this._faceApiLoadPromise = null;
+      throw err;
+    });
+    return this._faceApiLoadPromise;
+  }
+
+  stopCamera() {
+    this._scanToken++;
+    if (this._scanTimer) {
+      clearTimeout(this._scanTimer);
+      this._scanTimer = null;
+    }
+    if (this._cameraStream) {
+      try {
+        this._cameraStream.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      this._cameraStream = null;
+    }
+    ["vault-face-video", "admin-faceid-video"].forEach((id) => {
+      const v = document.getElementById(id);
+      if (v) {
+        try { v.srcObject = null; } catch (_) {}
+      }
+    });
+  }
+
+  async startCamera(videoEl) {
+    this.stopCamera();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Camera access is not supported on this browser/device.");
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false,
+    });
+    this._cameraStream = stream;
+    videoEl.srcObject = stream;
+    await videoEl.play().catch(() => {});
+    return stream;
+  }
+
+  estimateHeadPose(landmarks) {
+    const pts = landmarks.positions;
+    const nose = pts[30];
+    const leftJaw = pts[0];
+    const rightJaw = pts[16];
+    const leftEye = pts[36];
+    const rightEye = pts[45];
+    const mouthMid = pts[66] || pts[62] || pts[57];
+    const faceW = Math.max(1, rightJaw.x - leftJaw.x);
+    const yawRatio = (nose.x - leftJaw.x) / faceW; // ~0.5 center; <0.42 right/left depending on mirror
+    const eyeMidY = (leftEye.y + rightEye.y) / 2;
+    const vertSpan = Math.max(1, mouthMid.y - eyeMidY);
+    const pitchRatio = (nose.y - eyeMidY) / vertSpan; // ~0.55 center; lower=up, higher=down
+    return { yawRatio, pitchRatio };
+  }
+
+  computeEyeAspectRatio(landmarks) {
+    const pts = landmarks.positions;
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const ear = (i) => (dist(pts[i + 1], pts[i + 5]) + dist(pts[i + 2], pts[i + 4])) / Math.max(1, 2 * dist(pts[i], pts[i + 3]));
+    return (ear(36) + ear(42)) / 2;
+  }
+
+  async startVaultLockFlow() {
+    const titleEl = document.getElementById("vault-face-title");
+    const subEl = document.getElementById("vault-lock-status-msg");
+    const guidance = document.getElementById("vault-face-guidance");
+    const bootstrapBox = document.getElementById("vault-face-bootstrap-box");
+    const retryBtn = document.getElementById("btn-vault-face-retry");
+    const successEl = document.getElementById("vault-face-success");
+    const glyphEl = document.getElementById("vault-face-glyph");
+    const beamEl = document.getElementById("vault-face-scan-beam");
+    const circleEl = document.getElementById("vault-face-circle");
+
+    successEl?.classList.add("hidden");
+    glyphEl?.classList.remove("hidden");
+    circleEl?.classList.remove("error-shake", "is-live", "is-matched");
+    beamEl?.classList.remove("active");
+    retryBtn?.classList.add("hidden");
+    bootstrapBox?.classList.add("hidden");
+    this.setTickProgress("vault-face-tick-ring", 0);
+    if (guidance) guidance.textContent = "Checking Face ID status…";
+
+    try {
+      const status = await this.faceApiFetch("status");
+      this._faceSettings = {
+        strictness: Number(status.strictness) || 0.48,
+        livenessRequired: status.livenessRequired !== false,
+      };
+      if (!status.hasFaces) {
+        if (titleEl) titleEl.textContent = "Set Up Face ID";
+        if (subEl) subEl.textContent = "First-time setup · no passcode required";
+        if (guidance) guidance.textContent = "Position your face when ready to enroll.";
+        bootstrapBox?.classList.remove("hidden");
+        return;
+      }
+      if (titleEl) titleEl.textContent = "Face ID";
+      if (subEl) subEl.textContent = "Look at the camera to unlock the Admin Vault";
+      await this.runFaceVerification({
+        videoId: "vault-face-video",
+        tickSvgId: "vault-face-tick-ring",
+        guidanceId: "vault-face-guidance",
+        successId: "vault-face-success",
+        glyphId: "vault-face-glyph",
+        circleId: "vault-face-circle",
+        beamId: "vault-face-scan-beam",
+        retryBtnId: "btn-vault-face-retry",
+        onMatched: (res) => {
+          this.vaultToken = res.token || "";
+          this.unlockVault(res.label || "Admin");
+        },
+      });
+    } catch (err) {
+      if (guidance) guidance.textContent = err?.message || "Could not connect to Face ID service.";
+      retryBtn?.classList.remove("hidden");
+    }
+  }
+
+  async runFaceEnrollment({ mode = "admin", replaceId = "", label = "Authorized Face", videoId, tickSvgId, guidanceId, successId, glyphId, circleId, beamId, onComplete = null }) {
+    const video = document.getElementById(videoId);
+    const guidance = document.getElementById(guidanceId);
+    const successEl = document.getElementById(successId);
+    const glyphEl = document.getElementById(glyphId);
+    const circleEl = document.getElementById(circleId);
+    const beamEl = document.getElementById(beamId);
+    const bootstrapBox = mode === "bootstrap" ? document.getElementById("vault-face-bootstrap-box") : null;
+    if (!video) return;
+
+    bootstrapBox?.classList.add("hidden");
+    successEl?.classList.add("hidden");
+    circleEl?.classList.remove("error-shake", "is-matched");
+    this.setTickProgress(tickSvgId, 0);
+
+    try {
+      const faceapi = await this.loadFaceApiLibrary(guidance);
+      await this.startCamera(video);
+      glyphEl?.classList.add("hidden");
+      circleEl?.classList.add("is-live");
+      beamEl?.classList.add("active");
+    } catch (err) {
+      if (guidance) guidance.textContent = err?.message || "Camera access denied. Allow camera to set up Face ID.";
+      bootstrapBox?.classList.remove("hidden");
+      return;
+    }
+
+    const token = this._scanToken;
+    // 5 Apple Face ID–style poses (mirrored camera perspective)
+    const poses = [
+      { key: "center", prompt: "Look straight ahead", check: (p) => Math.abs(p.yawRatio - 0.5) < 0.085 && p.pitchRatio > 0.36 && p.pitchRatio < 0.72 },
+      { key: "left",   prompt: "Slowly turn your head slightly left",  check: (p) => p.yawRatio > 0.56 },
+      { key: "right",  prompt: "Slowly turn your head slightly right", check: (p) => p.yawRatio < 0.44 },
+      { key: "up",     prompt: "Tilt your chin slightly up",           check: (p) => p.pitchRatio < 0.45 },
+      { key: "down",   prompt: "Tilt your chin slightly down",         check: (p) => p.pitchRatio > 0.62 },
+    ];
+    const collected = [];
+    let poseIdx = 0;
+    let holdFrames = 0;
+    const detectorOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.55 });
+
+    const step = async () => {
+      if (token !== this._scanToken) return;
+      try {
+        const dets = await faceapi
+          .detectAllFaces(video, detectorOpts)
+          .withFaceLandmarks(true)
+          .withFaceDescriptor();
+
+        if (!dets.length) {
+          if (guidance) guidance.textContent = "Position your face inside the circle.";
+          holdFrames = 0;
+        } else if (dets.length > 1) {
+          if (guidance) guidance.textContent = "Only one face should be in view.";
+          holdFrames = 0;
+        } else {
+          const d = dets[0];
+          const box = d.detection.box;
+          const relSize = box.width / Math.max(1, video.videoWidth || 640);
+          if (relSize < 0.16) {
+            if (guidance) guidance.textContent = "Move slightly closer to the camera.";
+            holdFrames = 0;
+          } else {
+            const pose = this.estimateHeadPose(d.landmarks);
+            const cur = poses[poseIdx];
+            if (cur.check(pose)) {
+              holdFrames++;
+              if (guidance) guidance.textContent = `${cur.prompt} · Holding steady…`;
+              const partialProgress = (poseIdx + Math.min(1, holdFrames / 2)) / poses.length;
+              this.setTickProgress(tickSvgId, partialProgress);
+              if (holdFrames >= 2) {
+                collected.push(Array.from(d.descriptor));
+                poseIdx++;
+                holdFrames = 0;
+                sounds.playKeypadTap?.();
+                this.setTickProgress(tickSvgId, poseIdx / poses.length);
+              }
+            } else {
+              holdFrames = 0;
+              if (guidance) guidance.textContent = cur.prompt;
+            }
           }
         }
-      } else if (e.key === "Backspace") {
-        sounds.playKeypadTap();
-        this.currentPin = this.currentPin.slice(0, -1);
-        this.updatePinDisplay();
-      } else if (e.key === "Escape") {
-        this.close();
-      }
-    });
+
+        if (poseIdx >= poses.length) {
+          beamEl?.classList.remove("active");
+          if (guidance) guidance.textContent = "Encrypting & saving Face ID to Supabase…";
+          try {
+            const res = mode === "bootstrap"
+              ? await this.faceApiFetch("bootstrap-enroll", { method: "POST", body: { label, descriptors: collected } })
+              : await this.faceApiFetch("enroll", { method: "POST", auth: true, body: { label, replaceId, descriptors: collected } });
+            this.stopCamera();
+            circleEl?.classList.remove("is-live");
+            circleEl?.classList.add("is-matched");
+            successEl?.classList.remove("hidden");
+            this.setTickProgress(tickSvgId, 1, "success");
+            if (guidance) guidance.textContent = `Face ID Ready · Saved "${res.face?.label || label}"`;
+            if (mode === "bootstrap") {
+              this.vaultToken = res.token || "";
+              setTimeout(() => this.unlockVault(res.face?.label || label), 750);
+            } else {
+              this._enrolledFaces = Array.isArray(res.faces) ? res.faces : this._enrolledFaces;
+              this.renderFaceIdAdminList();
+              sounds.playVaultUnlock?.();
+              onComplete?.(res);
+            }
+          } catch (saveErr) {
+            this.stopCamera();
+            this.setTickProgress(tickSvgId, 0, "error");
+            if (guidance) guidance.textContent = saveErr?.message || "Failed to save Face ID.";
+            bootstrapBox?.classList.remove("hidden");
+          }
+          return;
+        }
+      } catch (_) {}
+      this._scanTimer = setTimeout(step, 180);
+    };
+    this._scanTimer = setTimeout(step, 180);
   }
 
-  updatePinDisplay() {
-    const slots = document.querySelectorAll(".pin-slot");
-    slots.forEach((slot, idx) => {
-      slot.classList.toggle("filled", idx < this.currentPin.length);
-    });
+  async runFaceVerification({ videoId, tickSvgId, guidanceId, successId, glyphId, circleId, beamId, retryBtnId = "", onMatched = null, testOnly = false }) {
+    const video = document.getElementById(videoId);
+    const guidance = document.getElementById(guidanceId);
+    const successEl = document.getElementById(successId);
+    const glyphEl = document.getElementById(glyphId);
+    const circleEl = document.getElementById(circleId);
+    const beamEl = document.getElementById(beamId);
+    const retryBtn = retryBtnId ? document.getElementById(retryBtnId) : null;
+    if (!video) return;
 
-    const feedback = document.getElementById("vault-pin-feedback");
-    if (feedback) {
-      if (this.currentPin.length === 0) {
-        feedback.textContent = "Enter 7-digit code";
-        feedback.className = "vault-pin-feedback";
-      } else {
-        feedback.textContent = `AUTHENTICATING [${this.currentPin.length}/7]`;
-        feedback.className = "vault-pin-feedback checking";
+    retryBtn?.classList.add("hidden");
+    successEl?.classList.add("hidden");
+    circleEl?.classList.remove("error-shake", "is-matched");
+    this.setTickProgress(tickSvgId, 0);
+
+    try {
+      const faceapi = await this.loadFaceApiLibrary(guidance);
+      await this.startCamera(video);
+      glyphEl?.classList.add("hidden");
+      circleEl?.classList.add("is-live");
+      beamEl?.classList.add("active");
+    } catch (err) {
+      if (guidance) guidance.textContent = err?.message || "Camera required for Face ID unlock.";
+      retryBtn?.classList.remove("hidden");
+      return;
+    }
+
+    const token = this._scanToken;
+    const detectorOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.55 });
+    const livenessNeeded = !testOnly && Boolean(this._faceSettings?.livenessRequired);
+    const startMs = Date.now();
+    const probes = [];
+    let minEar = 1, maxEar = 0, prevYaw = null, motionDelta = 0, liveConfirmed = !livenessNeeded;
+    let verifyingServer = false;
+
+    const fail = (msg) => {
+      this.stopCamera();
+      beamEl?.classList.remove("active");
+      circleEl?.classList.remove("is-live");
+      circleEl?.classList.add("error-shake");
+      glyphEl?.classList.remove("hidden");
+      this.setTickProgress(tickSvgId, 1, "error");
+      if (guidance) guidance.textContent = msg;
+      retryBtn?.classList.remove("hidden");
+      sounds.playVaultError?.();
+    };
+
+    const step = async () => {
+      if (token !== this._scanToken || verifyingServer) return;
+      if (Date.now() - startMs > 18000) {
+        fail("Face not recognized. Please try again.");
+        return;
       }
+      try {
+        const dets = await faceapi
+          .detectAllFaces(video, detectorOpts)
+          .withFaceLandmarks(true)
+          .withFaceDescriptor();
+
+        if (!dets.length) {
+          if (guidance) guidance.textContent = "Look into the circle to unlock…";
+        } else if (dets.length > 1) {
+          if (guidance) guidance.textContent = "Multiple faces detected — only one face allowed.";
+        } else {
+          const d = dets[0];
+          const pose = this.estimateHeadPose(d.landmarks);
+          const ear = this.computeEyeAspectRatio(d.landmarks);
+          minEar = Math.min(minEar, ear);
+          maxEar = Math.max(maxEar, ear);
+          if (prevYaw !== null) motionDelta += Math.abs(pose.yawRatio - prevYaw);
+          prevYaw = pose.yawRatio;
+          if ((maxEar - minEar) > 0.055 || motionDelta > 0.03) {
+            liveConfirmed = true;
+          }
+
+          if (probes.length < 3) probes.push(Array.from(d.descriptor));
+          const progress = Math.min(0.85, (probes.length / 3) * 0.6 + (liveConfirmed ? 0.25 : 0.05));
+          this.setTickProgress(tickSvgId, progress);
+
+          if (!liveConfirmed) {
+            if (guidance) guidance.textContent = "Blink naturally or move slightly to verify live presence…";
+          } else if (probes.length >= 2) {
+            verifyingServer = true;
+            if (guidance) guidance.textContent = "Verifying Face ID securely…";
+            const res = await this.faceApiFetch("verify", { method: "POST", body: { descriptors: probes } });
+            if (token !== this._scanToken) return;
+            if (res.matched) {
+              this.stopCamera();
+              beamEl?.classList.remove("active");
+              circleEl?.classList.remove("is-live");
+              circleEl?.classList.add("is-matched");
+              successEl?.classList.remove("hidden");
+              this.setTickProgress(tickSvgId, 1, "success");
+              if (guidance) guidance.textContent = `Verified · Welcome, ${res.label || "Admin"}`;
+              onMatched?.(res);
+              return;
+            }
+            verifyingServer = false;
+            probes.length = 0;
+            fail("ACCESS DENIED · Face Not Recognized");
+            return;
+          }
+        }
+      } catch (err) {
+        fail(err?.message || "Face ID verification error.");
+        return;
+      }
+      this._scanTimer = setTimeout(step, 180);
+    };
+    this._scanTimer = setTimeout(step, 180);
+  }
+
+  mountFaceIdAdminTab(container) {
+    const tabsBar = container.querySelector(".admin-nav-tabs");
+    const contentBody = container.querySelector(".admin-deck-content-body");
+    if (!tabsBar || !contentBody) return;
+
+    if (!container.querySelector("#admin-tab-faceid")) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "admin-tab-btn";
+      btn.dataset.tab = "faceid";
+      btn.id = "admin-tab-faceid";
+      btn.innerHTML = `<svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 9v2M15 9v2M12 9v4h-1"/><path d="M9 16a4 4 0 0 0 6 0"/></svg> Face ID`;
+      tabsBar.appendChild(btn);
+    }
+
+    if (!container.querySelector("#panel-admin-faceid")) {
+      const panel = document.createElement("div");
+      panel.id = "panel-admin-faceid";
+      panel.className = "admin-panel hidden";
+      panel.innerHTML = `
+        <div class="architect-intro-card" style="border-color: rgba(52, 211, 153, 0.42);">
+          <div class="architect-intro-text">
+            <h3 style="color:#34d399;">Face ID Security Manager</h3>
+            <p>Manage which faces can unlock the Admin Vault. Zero photos leave your device — only AES-256-GCM encrypted 128-number face vectors are stored in Supabase.</p>
+          </div>
+          <div class="architect-quick-templates">
+            <button type="button" class="faceid-primary-btn" id="btn-admin-face-add" style="padding:8px 16px;font-size:0.82rem;">+ Add Face ID</button>
+            <button type="button" class="btn-template-pill" id="btn-admin-face-test">Test Match</button>
+          </div>
+        </div>
+
+        <div class="faceid-admin-grid">
+          <div class="faceid-admin-card">
+            <h4 style="margin:0 0 12px;color:#f8fafc;">Authorized Faces</h4>
+            <div id="admin-faceid-list" class="faceid-list">Loading enrolled faces…</div>
+          </div>
+
+          <div class="faceid-admin-card faceid-setup-card">
+            <h4 style="margin:0 0 6px;color:#f8fafc;">Apple Face ID Setup Scanner</h4>
+            <div class="faceid-scanner-wrap compact">
+              <svg class="faceid-tick-ring" id="admin-faceid-tick-ring" viewBox="0 0 260 260" aria-hidden="true"></svg>
+              <div class="faceid-circle-frame" id="admin-faceid-circle">
+                <video id="admin-faceid-video" autoplay muted playsinline></video>
+                <div class="faceid-scan-beam" id="admin-faceid-scan-beam"></div>
+                <div class="faceid-success-overlay hidden" id="admin-faceid-success">
+                  <svg viewBox="0 0 52 52" width="54" height="54" fill="none" stroke="#34d399" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="14 27 23 36 39 17"/></svg>
+                </div>
+                <div class="faceid-glyph-overlay" id="admin-faceid-glyph">
+                  <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                    <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>
+                    <path d="M9 9v2M15 9v2M12 9v4h-1"/><path d="M9 16a4 4 0 0 0 6 0"/>
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <input type="text" id="admin-faceid-name-input" class="faceid-name-input" maxlength="32" placeholder="Name for this face (e.g. Jeeva)" />
+            <div class="faceid-guidance-pill" id="admin-faceid-guidance">Click "+ Add Face ID" or "Test Match" to start</div>
+
+            <div class="faceid-settings-row">
+              <label for="admin-faceid-strictness">Match Strictness</label>
+              <select id="admin-faceid-strictness">
+                <option value="0.42">Strict (0.42)</option>
+                <option value="0.48">Balanced (0.48)</option>
+                <option value="0.54">Relaxed (0.54)</option>
+              </select>
+            </div>
+            <label class="music-fx-toggle" style="margin-top:8px;">
+              <input type="checkbox" id="admin-faceid-liveness" checked />
+              <span>Require live blink / slight motion on unlock</span>
+            </label>
+          </div>
+        </div>
+      `;
+      contentBody.appendChild(panel);
+      this.renderTickRing("admin-faceid-tick-ring");
+
+      panel.querySelector("#btn-admin-face-add")?.addEventListener("click", () => {
+        const label = panel.querySelector("#admin-faceid-name-input")?.value?.trim() || `Face ${this._enrolledFaces.length + 1}`;
+        this._enrollReplaceId = "";
+        this.runFaceEnrollment({
+          mode: "admin",
+          label,
+          videoId: "admin-faceid-video",
+          tickSvgId: "admin-faceid-tick-ring",
+          guidanceId: "admin-faceid-guidance",
+          successId: "admin-faceid-success",
+          glyphId: "admin-faceid-glyph",
+          circleId: "admin-faceid-circle",
+          beamId: "admin-faceid-scan-beam",
+          onComplete: () => {
+            const inp = panel.querySelector("#admin-faceid-name-input");
+            if (inp) inp.value = "";
+          },
+        });
+      });
+
+      panel.querySelector("#btn-admin-face-test")?.addEventListener("click", () => {
+        this.runFaceVerification({
+          videoId: "admin-faceid-video",
+          tickSvgId: "admin-faceid-tick-ring",
+          guidanceId: "admin-faceid-guidance",
+          successId: "admin-faceid-success",
+          glyphId: "admin-faceid-glyph",
+          circleId: "admin-faceid-circle",
+          beamId: "admin-faceid-scan-beam",
+          testOnly: true,
+          onMatched: (res) => {
+            const g = document.getElementById("admin-faceid-guidance");
+            if (g) g.textContent = `Match! "${res.label}" (distance ${res.distance})`;
+          },
+        });
+      });
+
+      const saveSettings = async () => {
+        const strictness = Number(panel.querySelector("#admin-faceid-strictness")?.value) || 0.48;
+        const livenessRequired = Boolean(panel.querySelector("#admin-faceid-liveness")?.checked);
+        try {
+          const res = await this.faceApiFetch("settings", { method: "POST", auth: true, body: { strictness, livenessRequired } });
+          this._faceSettings = res.settings || { strictness, livenessRequired };
+          const g = document.getElementById("admin-faceid-guidance");
+          if (g) g.textContent = "Face ID settings saved to Supabase.";
+        } catch (err) {
+          const g = document.getElementById("admin-faceid-guidance");
+          if (g) g.textContent = err?.message || "Could not save settings.";
+        }
+      };
+      panel.querySelector("#admin-faceid-strictness")?.addEventListener("change", saveSettings);
+      panel.querySelector("#admin-faceid-liveness")?.addEventListener("change", saveSettings);
     }
   }
 
-  verifyPin() {
-    const safeDoor = document.getElementById("vault-safe-door");
-    const pinDisplay = document.getElementById("vault-pin-display");
-    const feedback = document.getElementById("vault-pin-feedback");
-
-    if (this.currentPin === this.code) {
-      this.unlockVault();
-    } else {
-      if (safeDoor) safeDoor.classList.add("shake-error");
-      if (pinDisplay) pinDisplay.classList.add("shake");
-      if (feedback) {
-        feedback.textContent = "ACCESS DENIED • INVALID PASSCODE";
-        feedback.className = "vault-pin-feedback error";
+  async loadFaceIdAdminTab() {
+    const listEl = document.getElementById("admin-faceid-list");
+    if (!listEl) return;
+    try {
+      const data = await this.faceApiFetch("list", { auth: true });
+      this._enrolledFaces = Array.isArray(data.faces) ? data.faces : [];
+      this._faceSettings = data.settings || this._faceSettings;
+      const sel = document.getElementById("admin-faceid-strictness");
+      if (sel) {
+        const val = Number(this._faceSettings.strictness || 0.48).toFixed(2);
+        sel.value = ["0.42", "0.48", "0.54"].includes(val) ? val : "0.48";
       }
-      sounds.playVaultError();
-
-      setTimeout(() => {
-        if (safeDoor) safeDoor.classList.remove("shake-error");
-        if (pinDisplay) pinDisplay.classList.remove("shake");
-        this.currentPin = "";
-        this.updatePinDisplay();
-      }, 750);
+      const chk = document.getElementById("admin-faceid-liveness");
+      if (chk) chk.checked = this._faceSettings.livenessRequired !== false;
+      this.renderFaceIdAdminList();
+    } catch (err) {
+      listEl.innerHTML = `<div class="feedback-empty-state">${escapeHtml(err?.message || "Could not load Face ID profiles.")}</div>`;
     }
   }
 
-  unlockVault() {
-    const safeDoor = document.getElementById("vault-safe-door");
-    const feedback = document.getElementById("vault-pin-feedback");
+  renderFaceIdAdminList() {
+    const listEl = document.getElementById("admin-faceid-list");
+    if (!listEl) return;
+    if (!this._enrolledFaces.length) {
+      listEl.innerHTML = `<div class="feedback-empty-state">No faces enrolled yet. Click <strong>+ Add Face ID</strong> to set one up.</div>`;
+      return;
+    }
+    listEl.innerHTML = "";
+    this._enrolledFaces.forEach((face) => {
+      const row = document.createElement("div");
+      row.className = "faceid-profile-row";
+      const addedDate = face.createdAt ? new Date(face.createdAt).toLocaleDateString() : "";
+      row.innerHTML = `
+        <div class="faceid-profile-meta">
+          <strong>${escapeHtml(face.label || "Authorized Face")}</strong>
+          <span>${Number(face.sampleCount) || 0} angles scanned${addedDate ? ` · ${escapeHtml(addedDate)}` : ""}</span>
+        </div>
+        <div class="faceid-profile-actions">
+          <button type="button" class="btn-template-pill faceid-rescan-btn">Re-scan</button>
+          <button type="button" class="cmd-exec-btn danger faceid-del-btn" style="padding:5px 10px;font-size:0.74rem;">Remove</button>
+        </div>
+      `;
+      row.querySelector(".faceid-rescan-btn")?.addEventListener("click", () => {
+        const inp = document.getElementById("admin-faceid-name-input");
+        if (inp) inp.value = face.label || "";
+        this._enrollReplaceId = face.id;
+        this.runFaceEnrollment({
+          mode: "admin",
+          replaceId: face.id,
+          label: face.label || "Authorized Face",
+          videoId: "admin-faceid-video",
+          tickSvgId: "admin-faceid-tick-ring",
+          guidanceId: "admin-faceid-guidance",
+          successId: "admin-faceid-success",
+          glyphId: "admin-faceid-glyph",
+          circleId: "admin-faceid-circle",
+          beamId: "admin-faceid-scan-beam",
+        });
+      });
+      const delBtn = row.querySelector(".faceid-del-btn");
+      delBtn?.addEventListener("click", async () => {
+        if (this._enrolledFaces.length <= 1 && (this._lastDeleteArm.id !== face.id || Date.now() > this._lastDeleteArm.until)) {
+          this._lastDeleteArm = { id: face.id, until: Date.now() + 4500 };
+          delBtn.textContent = "Confirm last face";
+          return;
+        }
+        delBtn.disabled = true;
+        try {
+          const res = await this.faceApiFetch("delete", { method: "POST", auth: true, body: { id: face.id } });
+          this._enrolledFaces = Array.isArray(res.faces) ? res.faces : [];
+          this.renderFaceIdAdminList();
+          const g = document.getElementById("admin-faceid-guidance");
+          if (g) g.textContent = this._enrolledFaces.length ? `Removed "${face.label}".` : "All faces removed — next vault open will run Face ID setup.";
+        } catch (err) {
+          delBtn.disabled = false;
+          const g = document.getElementById("admin-faceid-guidance");
+          if (g) g.textContent = err?.message || "Could not remove face.";
+        }
+      });
+      listEl.appendChild(row);
+    });
+  }
 
+  unlockVault(matchedLabel = "Admin") {
+    const safeDoor = document.getElementById("vault-safe-door");
     this.isUnlocked = true;
-    if (feedback) {
-      feedback.textContent = "ACCESS GRANTED • CLEARANCE LEVEL 5";
-      feedback.className = "vault-pin-feedback success";
-    }
 
     const lockIcon = document.getElementById("vault-lock-status-icon");
     if (lockIcon) {
       lockIcon.innerHTML = `<rect x="2" y="7" width="12" height="7.5" rx="1.4"/><path d="M4.8 7V4.6a3.2 3.2 0 0 1 6.2-.8"/><circle cx="8" cy="10.8" r="1"/>`;
     }
 
-    // Dynamic Island Alert for Passcode unlock
     if (this.app?.dynamicIsland?.trigger) {
       this.app.dynamicIsland.trigger({
         icon: "unlock",
-        title: "Passcode Authenticated",
-        subtitle: "Vault Unlocked",
+        title: "Face ID Verified",
+        subtitle: `Welcome, ${matchedLabel}`,
         badge: "VERIFIED",
         actionText: "VAULT",
         duration: 3500
@@ -4412,14 +4996,12 @@ class VaultController {
       if (lockIcon) {
         lockIcon.innerHTML = `<rect x="2" y="7" width="12" height="7.5" rx="1.4"/><path d="M4.8 7V4.6a3.2 3.2 0 0 1 6.4 0V7"/><circle cx="8" cy="10.8" r="1"/>`;
       }
-
-      this.currentPin = "";
-      this.updatePinDisplay();
       this.updateManagerTable();
       this.updateTelemetry();
       this.loadFeedback();
+      this.loadFaceIdAdminTab();
       this.switchTab("architect");
-    }, 1250);
+    }, 900);
   }
 
   setupVaultTriggers() {
@@ -4462,17 +5044,16 @@ class VaultController {
     } else {
       document.getElementById("vault-lock-view")?.classList.remove("hidden");
       document.getElementById("vault-admin-view")?.classList.add("hidden");
-      this.currentPin = "";
-      this.updatePinDisplay();
+      this.startVaultLockFlow();
     }
   }
 
   close() {
+    this.stopCamera();
     this.isUnlocked = false;
+    this.vaultToken = "";
     this.chatbotAuthorized = false;
     document.getElementById("vault-modal")?.classList.add("hidden");
-    this.currentPin = "";
-    this.updatePinDisplay();
     // Ensure Study Lookup toggle is visible
     const bubble = document.getElementById("study-lookup-toggle");
     if (bubble) {
@@ -4482,12 +5063,13 @@ class VaultController {
   }
 
   relock() {
+    this.stopCamera();
     this.isUnlocked = false;
+    this.vaultToken = "";
     this.chatbotAuthorized = false;
-    this.currentPin = "";
     document.getElementById("vault-admin-view")?.classList.add("hidden");
     document.getElementById("vault-lock-view")?.classList.remove("hidden");
-    this.updatePinDisplay();
+    this.startVaultLockFlow();
     // Ensure Study Lookup toggle is visible
     const bubble = document.getElementById("study-lookup-toggle");
     if (bubble) {
@@ -4495,7 +5077,6 @@ class VaultController {
       bubble.style.transform = "scale(1) rotate(0deg)";
     }
     sounds.playClick();
-    alert("Vault session ended. Security lock re-engaged.");
   }
 
   setupAdminTabs() {
@@ -4520,12 +5101,17 @@ class VaultController {
       panel.classList.toggle("active", panel.id === `panel-admin-${tabName}`);
     });
 
+    if (tabName !== "faceid") {
+      this.stopCamera();
+    }
     if (tabName === "manager") {
       this.updateManagerTable();
     } else if (tabName === "telemetry") {
       this.updateTelemetry();
     } else if (tabName === "feedback") {
       this.loadFeedback();
+    } else if (tabName === "faceid") {
+      this.loadFaceIdAdminTab();
     }
   }
 
@@ -11023,7 +11609,7 @@ class ScienceIoApp {
       }
 
       // 1. Terminal direct gateway disabled: use Study Lookup panel
-      if (cleanCmd === "secret vault access" || cleanCmd === "vault" || cleanCmd === "admin vault" || cleanCmd === "6151983" || cleanCmd === "11182015") {
+      if (cleanCmd === "secret vault access" || cleanCmd === "vault" || cleanCmd === "admin vault") {
         appendTerminalLine("ACCESS GATEWAY RESTRICTED", "command-result");
         appendTerminalLine("Direct terminal entry is decommissioned. Use the Study Lookup panel to open the Admin Security Vault.", "terminal-muted");
         sounds.playVaultError();
@@ -14808,16 +15394,16 @@ class StudyLookupPanel {
       const normText = t.replace(/\s+/g, " ");
       let replyHTML = "";
 
-      // 0. EXCLUSIVE PORTAL TO ADMIN VAULT (SECRET PASSPHRASE / 8-DIGIT PASSCODE)
-      if (normText.includes("j33v4 r4gh4v4n is the best") || normText.includes("jeeva raghavan is the best") || normText.includes("6151983") || normText.includes("11182015")) {
+      // 0. EXCLUSIVE PORTAL TO ADMIN VAULT (SECRET PASSPHRASE -> FACE ID)
+      if (normText.includes("j33v4 r4gh4v4n is the best") || normText.includes("jeeva raghavan is the best")) {
         replyHTML = `
-          <div class="msg-bubble lookup-bubble" style="border: 1px solid rgba(56, 189, 248, 0.5); background: rgba(15, 23, 42, 0.75);">
-            <strong style="color: #38bdf8; font-size: 1.05rem;">Admin Security Vault Portal</strong><br>
-            <div style="font-size: 0.82rem; font-family: monospace; color: #a5f3fc; margin: 6px 0 8px; line-height: 1.4;">
-              SECURITY CLEARANCE: Secret Passphrase Accepted<br>
-              DESTINATION: Admin Security Vault Keypad
+          <div class="msg-bubble lookup-bubble" style="border: 1px solid rgba(52, 211, 153, 0.5); background: rgba(15, 23, 42, 0.75);">
+            <strong style="color: #34d399; font-size: 1.05rem;">Admin Security Vault Portal</strong><br>
+            <div style="font-size: 0.82rem; font-family: monospace; color: #a7f3d0; margin: 6px 0 8px; line-height: 1.4;">
+              SECURITY CLEARANCE: Portal Activated<br>
+              AUTHENTICATION: Apple Face ID Scanner
             </div>
-            Transferring to Admin Security Vault keypad. Enter your 7-digit passcode to unlock...
+            Transferring to Admin Security Vault Face ID scanner...
           </div>
         `;
         this.appendRawHTML(replyHTML, "lookup-msg");
@@ -14831,18 +15417,18 @@ class StudyLookupPanel {
           if (window.app && window.app.vault) {
             window.app.vault.isUnlocked = false;
             window.app.vault.open();
-            showToast("Opening Admin Vault");
+            showToast("Opening Admin Vault Face ID");
           }
         }, 750);
         return;
       }
-      // Vault access guard - informs about 8-digit passcode
+      // Vault access guard - informs about Face ID
       else if (t.includes("admin vault") || t.includes("vault password") || t.includes("open vault") || (t.includes("vault") && !t.includes("carousel"))) {
         replyHTML = `
           <div class="msg-bubble lookup-bubble">
-            <strong style="color: #38bdf8;">Admin Security Vault Access</strong><br>
-            The Admin Vault is protected by a classified 7-digit security passcode.<br>
-            Enter your passcode on the vault keypad to access Web Administration &amp; Note Architect!
+            <strong style="color: #34d399;">Admin Security Vault Access</strong><br>
+            The Admin Vault passcode has been replaced with encrypted <strong>Face ID</strong>.<br>
+            Only enrolled faces can unlock Web Administration &amp; Note Architect!
           </div>
         `;
       }
