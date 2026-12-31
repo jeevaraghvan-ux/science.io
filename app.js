@@ -4403,6 +4403,19 @@ class VaultController {
           document.head.appendChild(s);
         });
       }
+      const tf = window.faceapi.tf;
+      if (tf) {
+        let ready = false;
+        for (const backend of ["webgl", "cpu"]) {
+          try {
+            await tf.setBackend(backend);
+            await tf.ready();
+            ready = true;
+            break;
+          } catch (_) {}
+        }
+        if (!ready) await tf.ready();
+      }
       const modelUrl = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/";
       await Promise.all([
         window.faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),

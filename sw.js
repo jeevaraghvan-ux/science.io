@@ -1,11 +1,11 @@
-const CACHE_NAME = 'scienceio-cache-v188';
+const CACHE_NAME = 'scienceio-cache-v189';
 const urlsToCache = [
   './',
   './index.html',
   './styles.css?v=148.0',
   './ios27.css?v=104.0',
   './published_notes.js?v=68.0',
-  './app.js?v=188.0',
+  './app.js?v=189.0',
   './manifest.json',
   './logo.svg'
 ];
