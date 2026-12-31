@@ -415,6 +415,14 @@ module.exports = async (req, res) => {
 
     return res.status(400).json({ error: `Unknown action: ${act}` });
   } catch (err) {
-    return res.status(500).json({ error: err?.message || "Face ID vault error" });
+    const causeCode = err?.cause?.code || err?.code || "";
+    const msg = String(err?.message || "");
+    if (causeCode === "ENOTFOUND" || /fetch failed/i.test(msg)) {
+      return res.status(503).json({
+        error: "Supabase database is currently paused or unreachable. Restore/unpause project nidkkbsmptiyixvealum in your Supabase dashboard, then retry Face ID.",
+        code: "SUPABASE_UNREACHABLE",
+      });
+    }
+    return res.status(500).json({ error: msg || "Face ID vault error" });
   }
 };
