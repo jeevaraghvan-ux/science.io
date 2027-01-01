@@ -4565,6 +4565,7 @@ class VaultController {
       glyphEl?.classList.add("hidden");
       circleEl?.classList.add("is-live");
       beamEl?.classList.add("active");
+      if (guidance) guidance.textContent = "Look straight ahead…";
     } catch (err) {
       if (guidance) guidance.textContent = err?.message || "Camera access denied. Allow camera to set up Face ID.";
       bootstrapBox?.classList.remove("hidden");
@@ -4574,24 +4575,28 @@ class VaultController {
     const token = this._scanToken;
     // 5 Apple Face ID–style poses (mirrored camera perspective)
     const poses = [
-      { key: "center", prompt: "Look straight ahead", check: (p) => Math.abs(p.yawRatio - 0.5) < 0.085 && p.pitchRatio > 0.36 && p.pitchRatio < 0.72 },
-      { key: "left",   prompt: "Slowly turn your head slightly left",  check: (p) => p.yawRatio > 0.56 },
-      { key: "right",  prompt: "Slowly turn your head slightly right", check: (p) => p.yawRatio < 0.44 },
-      { key: "up",     prompt: "Tilt your chin slightly up",           check: (p) => p.pitchRatio < 0.45 },
-      { key: "down",   prompt: "Tilt your chin slightly down",         check: (p) => p.pitchRatio > 0.62 },
+      { key: "center", prompt: "Look straight ahead", check: (p) => Math.abs(p.yawRatio - 0.5) < 0.095 && p.pitchRatio > 0.34 && p.pitchRatio < 0.76 },
+      { key: "left",   prompt: "Slowly turn your head slightly left",  check: (p) => p.yawRatio > 0.55 },
+      { key: "right",  prompt: "Slowly turn your head slightly right", check: (p) => p.yawRatio < 0.45 },
+      { key: "up",     prompt: "Tilt your chin slightly up",           check: (p) => p.pitchRatio < 0.46 },
+      { key: "down",   prompt: "Tilt your chin slightly down",         check: (p) => p.pitchRatio > 0.60 },
     ];
     const collected = [];
     let poseIdx = 0;
     let holdFrames = 0;
-    const detectorOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.55 });
+    const detectorOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 });
 
     const step = async () => {
       if (token !== this._scanToken) return;
+      if (video.readyState < 2 || !video.videoWidth) {
+        this._scanTimer = setTimeout(step, 120);
+        return;
+      }
       try {
         const dets = await faceapi
           .detectAllFaces(video, detectorOpts)
           .withFaceLandmarks(true)
-          .withFaceDescriptor();
+          .withFaceDescriptors();
 
         if (!dets.length) {
           if (guidance) guidance.textContent = "Position your face inside the circle.";
@@ -4603,7 +4608,7 @@ class VaultController {
           const d = dets[0];
           const box = d.detection.box;
           const relSize = box.width / Math.max(1, video.videoWidth || 640);
-          if (relSize < 0.16) {
+          if (relSize < 0.12) {
             if (guidance) guidance.textContent = "Move slightly closer to the camera.";
             holdFrames = 0;
           } else {
@@ -4658,7 +4663,9 @@ class VaultController {
           }
           return;
         }
-      } catch (_) {}
+      } catch (err) {
+        if (guidance) guidance.textContent = `Scan error: ${err?.message || err}`;
+      }
       this._scanTimer = setTimeout(step, 180);
     };
     this._scanTimer = setTimeout(step, 180);
@@ -4685,6 +4692,7 @@ class VaultController {
       glyphEl?.classList.add("hidden");
       circleEl?.classList.add("is-live");
       beamEl?.classList.add("active");
+      if (guidance) guidance.textContent = "Look into the circle to unlock…";
     } catch (err) {
       if (guidance) guidance.textContent = err?.message || "Camera required for Face ID unlock.";
       retryBtn?.classList.remove("hidden");
@@ -4692,7 +4700,7 @@ class VaultController {
     }
 
     const token = this._scanToken;
-    const detectorOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.55 });
+    const detectorOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 });
     const livenessNeeded = !testOnly && Boolean(this._faceSettings?.livenessRequired);
     const startMs = Date.now();
     const probes = [];
@@ -4713,6 +4721,10 @@ class VaultController {
 
     const step = async () => {
       if (token !== this._scanToken || verifyingServer) return;
+      if (video.readyState < 2 || !video.videoWidth) {
+        this._scanTimer = setTimeout(step, 120);
+        return;
+      }
       if (Date.now() - startMs > 18000) {
         fail("Face not recognized. Please try again.");
         return;
@@ -4721,7 +4733,7 @@ class VaultController {
         const dets = await faceapi
           .detectAllFaces(video, detectorOpts)
           .withFaceLandmarks(true)
-          .withFaceDescriptor();
+          .withFaceDescriptors();
 
         if (!dets.length) {
           if (guidance) guidance.textContent = "Look into the circle to unlock…";
